@@ -1,36 +1,44 @@
 {% extends "base.html" %}
 
-{% block title %}Student Directory - Al-Hikmah Primary School{% endblock %}
+{% block title %}Students Directory - {{ SCHOOL_NAME }}{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8 space-y-6">
+<div class="max-w-7xl mx-auto space-y-6">
+  
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">Students Directory</span>
+  </nav>
+
   <!-- Header Bar -->
   <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-800 dark:text-white">Student Directory</h1>
-      <p class="text-xs text-slate-500">Manage student profiles, enrollments, and status records</p>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Students Directory</h1>
+      <p class="text-xs text-slate-500 dark:text-slate-400">Manage student profiles, enrollments, and status records</p>
     </div>
     <div class="flex items-center space-x-3">
       {% if can_export_csv %}
-      <a href="{% url 'students:export_csv' %}?q={{ search_query }}&status={{ status }}" class="px-3 py-2 bg-emerald-600 text-white text-xs font-semibold rounded hover:bg-emerald-700 flex items-center gap-1">
+      <a href="{% url 'students:export_csv' %}?q={{ search_query }}&status={{ status }}" class="btn-secondary text-xs py-2 px-3">
         <span>Export CSV</span>
       </a>
       {% endif %}
-      <a href="{% url 'students:admission_wizard' %}" class="px-4 py-2 bg-indigo-600 text-white text-xs font-semibold rounded hover:bg-indigo-700">
+      <a href="{% url 'students:admission_wizard' %}" class="btn-primary text-xs py-2 px-3">
         + Admission Wizard
       </a>
     </div>
   </div>
 
   <!-- Filters & Search Bar -->
-  <form method="get" class="bg-white dark:bg-slate-800 p-4 rounded-lg shadow grid grid-cols-1 sm:grid-cols-4 gap-4">
+  <form method="get" class="bg-white dark:bg-slate-800 p-4 rounded-xl shadow border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-4">
     <div class="sm:col-span-2">
-      <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Search</label>
-      <input type="text" name="q" value="{{ search_query }}" placeholder="Search name, admission #, guardian phone..." class="w-full px-3 py-2 border border-slate-300 rounded text-sm dark:bg-slate-700 dark:text-white">
+      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Search</label>
+      <input type="text" name="q" value="{{ search_query }}" placeholder="Search name, admission #, guardian phone..." class="input-field">
     </div>
     <div>
-      <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Status</label>
-      <select name="status" class="w-full px-3 py-2 border border-slate-300 rounded text-sm dark:bg-slate-700 dark:text-white">
+      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Status</label>
+      <select name="status" class="input-field">
         <option value="">All Statuses</option>
         <option value="ACTIVE" {% if status == 'ACTIVE' %}selected{% endif %}>Active</option>
         <option value="APPLICANT" {% if status == 'APPLICANT' %}selected{% endif %}>Applicant</option>
@@ -39,48 +47,57 @@
       </select>
     </div>
     <div class="flex items-end">
-      <button type="submit" class="w-full px-4 py-2 bg-slate-800 text-white text-xs font-semibold rounded hover:bg-slate-900">Filter</button>
+      <button type="submit" class="btn-secondary w-full text-xs py-2">Filter Records</button>
     </div>
   </form>
 
   <!-- Student Table (Desktop) & Cards (Mobile) -->
-  <div class="bg-white dark:bg-slate-800 shadow rounded-lg overflow-hidden">
+  <div class="bg-white dark:bg-slate-800 shadow rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
     <!-- Desktop Table -->
     <div class="hidden md:block overflow-x-auto">
-      <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
-        <thead class="bg-slate-50 dark:bg-slate-700">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-50 dark:bg-slate-700/50 text-xs uppercase text-slate-500 border-b">
           <tr>
-            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Admission #</th>
-            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Student Name</th>
-            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Gender / DOB</th>
-            <th class="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Status</th>
-            <th class="px-6 py-3 text-right text-xs font-semibold text-slate-500 uppercase">Action</th>
+            <th class="px-6 py-3">Admission #</th>
+            <th class="px-6 py-3">Student Name</th>
+            <th class="px-6 py-3">Gender / DOB</th>
+            <th class="px-6 py-3">Status</th>
+            <th class="px-6 py-3 text-right">Action</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
           {% for student in students %}
-          <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/50">
-            <td class="px-6 py-4 font-mono text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+            <td class="px-6 py-4 font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
               {{ student.admission_number|default:"Pending (Draft)" }}
             </td>
             <td class="px-6 py-4 text-sm font-medium text-slate-900 dark:text-white">
               <a href="{% url 'students:profile' student.id %}" class="hover:underline">{{ student.get_full_name }}</a>
             </td>
-            <td class="px-6 py-4 text-sm text-slate-500">
+            <td class="px-6 py-4 text-xs text-slate-600 dark:text-slate-400">
               {{ student.get_gender_display }} · {{ student.date_of_birth }}
             </td>
-            <td class="px-6 py-4 text-sm">
-              <span class="px-2 py-1 text-xs font-semibold rounded-full {% if student.status == 'ACTIVE' %}bg-green-100 text-green-800{% elif student.status == 'APPLICANT' %}bg-yellow-100 text-yellow-800{% else %}bg-slate-100 text-slate-800{% endif %}">
-                {{ student.get_status_display }}
-              </span>
+            <td class="px-6 py-4 text-xs">
+              {% if student.status == 'ACTIVE' %}
+              <span class="badge-emerald text-xs py-0.5 px-2">Active</span>
+              {% elif student.status == 'APPLICANT' %}
+              <span class="badge-amber text-xs py-0.5 px-2">Applicant</span>
+              {% else %}
+              <span class="badge-indigo text-xs py-0.5 px-2">{{ student.get_status_display }}</span>
+              {% endif %}
             </td>
-            <td class="px-6 py-4 text-right text-sm">
-              <a href="{% url 'students:profile' student.id %}" class="text-indigo-600 hover:text-indigo-900 font-semibold text-xs">View Profile →</a>
+            <td class="px-6 py-4 text-right text-xs">
+              <a href="{% url 'students:profile' student.id %}" class="text-indigo-600 dark:text-indigo-400 hover:underline font-bold">View Profile →</a>
             </td>
           </tr>
           {% empty %}
           <tr>
-            <td colspan="5" class="px-6 py-8 text-center text-sm text-slate-500">No student records found matching the filter criteria.</td>
+            <td colspan="5" class="px-6 py-10 text-center text-xs text-slate-500">
+              <p class="mb-3 text-slate-400">No student records found matching the filter criteria.</p>
+              <a href="{% url 'students:admission_wizard' %}" class="btn-primary text-xs py-2 px-4 inline-flex items-center gap-1 mx-auto">
+                + Register New Student
+              </a>
+            </td>
           </tr>
           {% endfor %}
         </tbody>
@@ -92,18 +109,24 @@
       {% for student in students %}
       <div class="p-4 space-y-2">
         <div class="flex justify-between items-center">
-          <span class="font-mono text-xs font-bold text-indigo-600">{{ student.admission_number|default:"Draft" }}</span>
-          <span class="px-2 py-0.5 text-xs font-semibold rounded bg-slate-100">{{ student.get_status_display }}</span>
+          <span class="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">{{ student.admission_number|default:"Draft" }}</span>
+          <span class="badge-indigo text-xs py-0.5 px-2">{{ student.get_status_display }}</span>
         </div>
         <h3 class="font-bold text-slate-900 dark:text-white text-base">
-          <a href="{% url 'students:profile' student.id %}">{{ student.get_full_name }}</a>
+          <a href="{% url 'students:profile' student.id %}" class="hover:underline">{{ student.get_full_name }}</a>
         </h3>
-        <p class="text-xs text-slate-500">{{ student.get_gender_display }} · DOB: {{ student.date_of_birth }}</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ student.get_gender_display }} · DOB: {{ student.date_of_birth }}</p>
       </div>
       {% empty %}
-      <div class="p-4 text-center text-sm text-slate-500">No students found.</div>
+      <div class="p-6 text-center text-xs text-slate-500">
+        <p class="mb-3">No students found.</p>
+        <a href="{% url 'students:admission_wizard' %}" class="btn-primary text-xs py-2 px-4 inline-flex items-center gap-1 mx-auto">
+          + Register New Student
+        </a>
+      </div>
       {% endfor %}
     </div>
   </div>
 </div>
 {% endblock %}
+

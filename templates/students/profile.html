@@ -1,23 +1,37 @@
 {% extends "base.html" %}
 
-{% block title %}{{ student.get_full_name }} - Student Profile{% endblock %}
+{% block title %}{{ student.get_full_name }} - Profile - {{ SCHOOL_NAME }}{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8 space-y-6" x-data="{ tab: 'overview', statusModal: false }">
+<div class="max-w-7xl mx-auto space-y-6" x-data="{ tab: 'overview', statusModal: false }">
+  
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'students:directory' %}" class="hover:underline text-slate-600 dark:text-slate-300">Students Directory</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">{{ student.get_full_name }}</span>
+  </nav>
+
   <!-- Profile Header -->
-  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+  <div class="bg-white dark:bg-slate-800 shadow rounded-xl p-6 border border-slate-200 dark:border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
     <div>
       <div class="flex items-center gap-3">
         <h1 class="text-2xl font-bold text-slate-900 dark:text-white">{{ student.get_full_name }}</h1>
-        <span class="px-2.5 py-1 text-xs font-semibold rounded-full {% if student.status == 'ACTIVE' %}bg-green-100 text-green-800{% elif student.status == 'APPLICANT' %}bg-yellow-100 text-yellow-800{% else %}bg-slate-100 text-slate-800{% endif %}">
-          {{ student.get_status_display }}
-        </span>
+        {% if student.status == 'ACTIVE' %}
+        <span class="badge-emerald text-xs py-0.5 px-2.5">Active</span>
+        {% elif student.status == 'APPLICANT' %}
+        <span class="badge-amber text-xs py-0.5 px-2.5">Applicant</span>
+        {% else %}
+        <span class="badge-indigo text-xs py-0.5 px-2.5">{{ student.get_status_display }}</span>
+        {% endif %}
       </div>
-      <p class="text-xs font-mono text-slate-500 mt-1">Admission #: {{ student.admission_number|default:"Pending Confirmation" }}</p>
+      <p class="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">Admission #: {{ student.admission_number|default:"Pending Confirmation" }}</p>
     </div>
 
     <!-- Status Change Button -->
-    <button @click="statusModal = true" class="px-4 py-2 bg-indigo-600 text-white text-xs font-semibold rounded hover:bg-indigo-700">
+    <button @click="statusModal = true" class="btn-primary text-xs py-2 px-3">
       Change Status...
     </button>
   </div>

@@ -1,46 +1,61 @@
 {% extends "base.html" %}
 
-{% block title %}Student Admission Wizard - Al-Hikmah Primary School{% endblock %}
+{% block title %}Admission Wizard - {{ SCHOOL_NAME }}{% endblock %}
 
 {% block content %}
-<div class="max-w-5xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
-  <div class="mb-6 flex justify-between items-center">
-    <h1 class="text-2xl font-bold text-slate-900 dark:text-white">New Student Admission Wizard</h1>
-    <div class="text-sm font-semibold text-indigo-600 dark:text-indigo-400">Step {{ step }} of 4</div>
+<div class="max-w-5xl mx-auto space-y-6">
+  
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'students:directory' %}" class="hover:underline text-slate-600 dark:text-slate-300">Students Directory</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">Admission Wizard</span>
+  </nav>
+
+  <div class="flex justify-between items-center">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">New Student Admission Wizard</h1>
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Multi-step registration for applicants and active enrollments</p>
+    </div>
+    <div class="text-sm font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-1 rounded-full border border-indigo-200 dark:border-indigo-800">
+      Step {{ step }} of 4
+    </div>
   </div>
 
   <!-- Wizard Steps Navigation Bar -->
-  <div class="mb-8 border-b border-slate-200 dark:border-slate-700 pb-4">
-    <nav class="flex space-x-8">
-      <a href="?step=1" class="text-sm font-medium {% if step == 1 %}text-indigo-600 border-b-2 border-indigo-600 font-bold{% else %}text-slate-500{% endif %}">1. Student Details</a>
-      <a href="?step=2" class="text-sm font-medium {% if step == 2 %}text-indigo-600 border-b-2 border-indigo-600 font-bold{% else %}text-slate-500{% endif %}">2. Guardians & Media</a>
-      <a href="?step=3" class="text-sm font-medium {% if step == 3 %}text-indigo-600 border-b-2 border-indigo-600 font-bold{% else %}text-slate-500{% endif %}">3. Grade & Section</a>
-      <a href="?step=4" class="text-sm font-medium {% if step == 4 %}text-indigo-600 border-b-2 border-indigo-600 font-bold{% else %}text-slate-500{% endif %}">4. Review & Confirm</a>
+  <div class="border-b border-slate-200 dark:border-slate-700 pb-2">
+    <nav class="flex space-x-6 overflow-x-auto">
+      <a href="?step=1" class="text-xs font-semibold pb-2 border-b-2 transition whitespace-nowrap {% if step == 1 %}text-indigo-600 dark:text-indigo-400 border-indigo-600 dark:border-indigo-400{% else %}text-slate-500 border-transparent hover:text-slate-700{% endif %}">1. Student Details</a>
+      <a href="?step=2" class="text-xs font-semibold pb-2 border-b-2 transition whitespace-nowrap {% if step == 2 %}text-indigo-600 dark:text-indigo-400 border-indigo-600 dark:border-indigo-400{% else %}text-slate-500 border-transparent hover:text-slate-700{% endif %}">2. Guardians & Media</a>
+      <a href="?step=3" class="text-xs font-semibold pb-2 border-b-2 transition whitespace-nowrap {% if step == 3 %}text-indigo-600 dark:text-indigo-400 border-indigo-600 dark:border-indigo-400{% else %}text-slate-500 border-transparent hover:text-slate-700{% endif %}">3. Grade & Section</a>
+      <a href="?step=4" class="text-xs font-semibold pb-2 border-b-2 transition whitespace-nowrap {% if step == 4 %}text-indigo-600 dark:text-indigo-400 border-indigo-600 dark:border-indigo-400{% else %}text-slate-500 border-transparent hover:text-slate-700{% endif %}">4. Review & Confirm</a>
     </nav>
   </div>
 
-  <form method="post" action="{% url 'students:admission_wizard' %}" class="bg-white dark:bg-slate-800 shadow rounded-lg p-6 space-y-6">
+  <form method="post" action="{% url 'students:admission_wizard' %}" class="bg-white dark:bg-slate-800 shadow rounded-xl p-6 space-y-6 border border-slate-200 dark:border-slate-700">
     {% csrf_token %}
 
     {% if step == 1 %}
     <!-- Step 1: Student Details -->
-    <h2 class="text-lg font-semibold text-slate-800 dark:text-white border-b pb-2">Step 1: Student Details</h2>
+    <h2 class="text-base font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-3">Step 1: Student Details</h2>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">First Name *</label>
-        <input type="text" name="first_name" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">First Name *</label>
+        <input type="text" name="first_name" required class="input-field">
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Last Name *</label>
-        <input type="text" name="last_name" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Last Name *</label>
+        <input type="text" name="last_name" required class="input-field">
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Date of Birth *</label>
-        <input type="date" name="date_of_birth" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Date of Birth *</label>
+        <input type="date" name="date_of_birth" required class="input-field">
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Gender *</label>
-        <select name="gender" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Gender *</label>
+        <select name="gender" required class="input-field">
           <option value="MALE">Male</option>
           <option value="FEMALE">Female</option>
         </select>
@@ -48,31 +63,31 @@
 
       {% if can_view_sensitive %}
       <div class="col-span-2">
-        <label class="block text-xs font-semibold text-red-600 uppercase mb-1">Medical Alerts (Authorized Roles Only)</label>
-        <textarea name="medical_alerts" rows="2" class="w-full px-3 py-2 border border-red-200 rounded dark:bg-slate-700 dark:text-white" placeholder="e.g. Severe peanut allergy"></textarea>
+        <label class="block text-xs font-semibold text-rose-600 dark:text-rose-400 uppercase mb-1">Medical Alerts (Authorized Roles Only)</label>
+        <textarea name="medical_alerts" rows="2" class="input-field border-rose-300 dark:border-rose-900" placeholder="e.g. Severe peanut allergy"></textarea>
       </div>
       <div class="col-span-2">
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Notes (Authorized Roles Only)</label>
-        <textarea name="notes" rows="2" class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white"></textarea>
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Notes (Authorized Roles Only)</label>
+        <textarea name="notes" rows="2" class="input-field"></textarea>
       </div>
       {% endif %}
     </div>
 
     {% elif step == 2 %}
     <!-- Step 2: Guardian Details & Media Placeholder -->
-    <h2 class="text-lg font-semibold text-slate-800 dark:text-white border-b pb-2">Step 2: Guardian Information & Attachments</h2>
+    <h2 class="text-base font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-3">Step 2: Guardian Information & Attachments</h2>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Guardian Full Name *</label>
-        <input type="text" name="guardian_name" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Guardian Full Name *</label>
+        <input type="text" name="guardian_name" required class="input-field">
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Guardian Phone Number *</label>
-        <input type="tel" name="guardian_phone" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white" placeholder="+25261XXXXXXX">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Guardian Phone Number *</label>
+        <input type="tel" name="guardian_phone" required class="input-field" placeholder="+25261XXXXXXX">
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Relationship</label>
-        <select name="guardian_relationship" class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Relationship</label>
+        <select name="guardian_relationship" class="input-field">
           <option value="MOTHER">Mother</option>
           <option value="FATHER">Father</option>
           <option value="GUARDIAN">Legal Guardian</option>
@@ -80,27 +95,27 @@
       </div>
 
       <!-- Disabled Upload Placeholder for Stage 4 -->
-      <div class="col-span-2 p-4 bg-slate-100 dark:bg-slate-700/50 border border-slate-300 rounded text-center">
-        <p class="text-sm text-slate-500 dark:text-slate-400 font-medium">📷 Photo & Birth Certificate Document Upload</p>
-        <span class="inline-block mt-1 px-3 py-1 bg-slate-200 text-slate-600 text-xs font-semibold rounded">Available Soon (Stage 4 Document Upload)</span>
+      <div class="col-span-2 p-4 bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700 rounded-xl text-center">
+        <p class="text-xs text-slate-600 dark:text-slate-400 font-medium">📷 Photo & Birth Certificate Document Upload</p>
+        <span class="inline-block mt-1 px-3 py-1 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold rounded">Available Soon (Stage 4 Document Upload)</span>
       </div>
     </div>
 
     {% elif step == 3 %}
     <!-- Step 3: Grade & Section Selection -->
-    <h2 class="text-lg font-semibold text-slate-800 dark:text-white border-b pb-2">Step 3: Grade Level & Section Selection</h2>
+    <h2 class="text-base font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-3">Step 3: Grade Level & Section Selection</h2>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Grade Level *</label>
-        <select name="grade_id" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Grade Level *</label>
+        <select name="grade_id" required class="input-field">
           {% for grade in grade_levels %}
           <option value="{{ grade.id }}">{{ grade.name }}</option>
           {% endfor %}
         </select>
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Target Section *</label>
-        <select name="section_id" required class="w-full px-3 py-2 border border-slate-300 rounded dark:bg-slate-700 dark:text-white">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Target Section *</label>
+        <select name="section_id" required class="input-field">
           {% for sec in sections %}
           <option value="{{ sec.id }}">{{ sec.grade_level.name }} - {{ sec.name }} ({{ sec.academic_year.name }})</option>
           {% endfor %}
@@ -110,18 +125,19 @@
 
     {% elif step == 4 %}
     <!-- Step 4: Review & Finalize -->
-    <h2 class="text-lg font-semibold text-slate-800 dark:text-white border-b pb-2">Step 4: Review & Admission Action</h2>
-    <div class="p-4 bg-indigo-50 dark:bg-slate-700/50 rounded text-sm text-slate-700 dark:text-slate-300 space-y-2">
-      <p><strong>Option A (Save as Applicant):</strong> Student draft is saved in <span class="font-semibold text-yellow-600">APPLICANT</span> status. No admission number is assigned, and no section seat is held.</p>
+    <h2 class="text-base font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-3">Step 4: Review & Admission Action</h2>
+    <div class="p-4 bg-indigo-50/70 dark:bg-slate-700/40 border border-indigo-100 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 space-y-2">
+      <p><strong>Option A (Save as Applicant):</strong> Student draft is saved in <span class="font-semibold text-amber-600 dark:text-amber-400">APPLICANT</span> status. No admission number is assigned, and no section seat is held.</p>
       <p><strong>Option B (Final Confirm & Enroll):</strong> Admission number is generated atomically (`ADM-YYYY-XXXX`) and active enrollment is opened in the selected section in the same transaction.</p>
     </div>
     {% endif %}
 
     <!-- Submission Buttons -->
     <div class="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-700">
-      <button type="submit" name="action" value="save_applicant" class="px-4 py-2 bg-slate-600 text-white text-xs font-semibold rounded hover:bg-slate-700">Save Draft as Applicant</button>
-      <button type="submit" name="action" value="confirm_admission" class="px-5 py-2 bg-indigo-600 text-white text-xs font-semibold rounded hover:bg-indigo-700">Final Confirm & Enroll</button>
+      <button type="submit" name="action" value="save_applicant" class="btn-secondary text-xs py-2.5 px-4">Save Draft as Applicant</button>
+      <button type="submit" name="action" value="confirm_admission" class="btn-primary text-xs py-2.5 px-5 font-semibold">Final Confirm & Enroll</button>
     </div>
   </form>
 </div>
 {% endblock %}
+

@@ -10,8 +10,9 @@ Phase 0 foundation for a high-performance, scale-ready School Management System 
 - **Database**: PostgreSQL 16 (Shielded internal port)
 - **Cache & Queue**: Redis 7 (Shielded internal port)
 - **Async Workers**: Celery 5
-- **Frontend Architecture**: 100% Offline Static Dependencies (HTMX 2.x, Alpine.js 3.x vendored in `static/js/vendor/`, standalone compiled Tailwind CSS v3 in `static/css/styles.css`)
-- **Security & Protection**: `django-axes` brute-force lockout, dual email/phone authentication backend, multi-role user RBAC, audit logging (`django-simple-history` + `AuthEvent`).
+- **Frontend Architecture**: 100% Offline Static Dependencies (HTMX 2.x, Alpine.js 3.x vendored in `static/js/vendor/`, standalone compiled Tailwind CSS v3 in `static/css/styles.css`).
+  - **CSS Build Command**: `npx tailwindcss -i ./static/css/input.css -o ./static/css/styles.css --minify` (or `./tailwindcss.exe -i ./static/css/input.css -o ./static/css/styles.css --minify`).
+- **Security & Protection**: `django-axes` brute-force lockout, dual email/phone authentication backend, multi-role user RBAC, audit logging (`django-simple-history` + `AuthEvent` + `AuditEvent`).
 - **Container Parity**: Non-root system container user (`appuser` UID 1000).
 
 ---

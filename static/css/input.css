@@ -4,44 +4,53 @@
 
 @layer base {
   :root {
-    --bg-main: #0f172a;
-    --text-main: #f8fafc;
+    --bg-main: #f8fafc;
+    --text-main: #0f172a;
   }
 
   body {
-    @apply bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col;
+    @apply bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col dark:bg-slate-900 dark:text-slate-100;
+  }
+
+  /* Universal WCAG AA Form Control Fixes */
+  select, input, textarea {
+    @apply text-slate-900 bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600;
+  }
+
+  select option {
+    @apply bg-white text-slate-900 dark:bg-slate-800 dark:text-slate-100;
   }
 }
 
 @layer components {
   .glass-card {
-    @apply bg-slate-800/80 backdrop-blur-md border border-slate-700/60 rounded-xl shadow-xl;
+    @apply bg-white dark:bg-slate-800/90 backdrop-blur-md border border-slate-200 dark:border-slate-700/60 rounded-xl shadow-sm dark:shadow-xl;
   }
   .glass-nav {
-    @apply bg-slate-900/90 backdrop-blur-md border-b border-slate-800;
+    @apply bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800;
   }
   .btn-primary {
-    @apply bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out shadow-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2;
   }
   .btn-secondary {
-    @apply bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out border border-slate-600 flex items-center justify-center gap-2;
+    @apply bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out border border-slate-300 dark:border-slate-600 flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-slate-400;
   }
   .btn-danger {
-    @apply bg-rose-600 hover:bg-rose-500 text-white font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2;
+    @apply bg-rose-600 hover:bg-rose-700 text-white font-medium px-4 py-2 rounded-lg transition-all duration-150 ease-in-out shadow-sm flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2;
   }
   .input-field {
-    @apply w-full bg-slate-950/60 border border-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 rounded-lg px-3.5 py-2.5 text-slate-100 placeholder-slate-500 transition duration-150 outline-none;
+    @apply w-full text-slate-900 bg-white border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 rounded-lg px-3.5 py-2 text-sm dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600 dark:focus:border-indigo-400 placeholder-slate-400 dark:placeholder-slate-500 transition duration-150 outline-none;
   }
   .badge-indigo {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20;
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20;
   }
   .badge-emerald {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20;
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20;
   }
   .badge-amber {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20;
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20;
   }
   .badge-rose {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20;
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20;
   }
 }

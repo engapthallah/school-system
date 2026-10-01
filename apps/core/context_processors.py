@@ -1,0 +1,57 @@
+from django.conf import settings
+from apps.accounts.permissions import RoleCode
+
+
+def site_context(request):
+    """Global context processor supplying school name identity and role-based sidebar navigation items."""
+    school_name = getattr(settings, 'SCHOOL_NAME', 'School Management System')
+
+    if not request.user or not request.user.is_authenticated:
+        return {
+            'SCHOOL_NAME': school_name,
+            'sidebar_nav_items': [],
+        }
+
+    user = request.user
+    user_roles = set(user.roles.values_list('code', flat=True)) if hasattr(user, 'roles') else set()
+    if user.is_superuser:
+        user_roles.add(RoleCode.ADMIN)
+
+    nav_items = []
+
+    # 1. Dashboard (All authenticated users)
+    nav_items.append({
+        'title': 'Dashboard',
+        'url_name': 'core:dashboard',
+        'icon': 'dashboard',
+    })
+
+    # 2. Students Navigation (Admin, Head Teacher, Registrar, Accountant, Parent)
+    if user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR, RoleCode.ACCOUNTANT, RoleCode.PARENT]):
+        title = "My Children" if (RoleCode.PARENT in user_roles and len(user_roles) == 1) else "Students Directory"
+        nav_items.append({
+            'title': title,
+            'url_name': 'students:directory',
+            'icon': 'students',
+        })
+
+    # 3. Admission Wizard (Admin, Head Teacher, Registrar)
+    if user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR]):
+        nav_items.append({
+            'title': 'Admission Wizard',
+            'url_name': 'students:admission_wizard',
+            'icon': 'wizard',
+        })
+
+    # 4. Academic Setup Hub (Admin, Head Teacher, Registrar)
+    if user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR]):
+        nav_items.append({
+            'title': 'Academic Setup',
+            'url_name': 'academics:hub',
+            'icon': 'academics',
+        })
+
+    return {
+        'SCHOOL_NAME': school_name,
+        'sidebar_nav_items': nav_items,
+    }

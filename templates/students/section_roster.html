@@ -1,34 +1,53 @@
 {% extends "base.html" %}
 
-{% block title %}Section Roster - {{ section.name }} - Al-Hikmah Primary School{% endblock %}
+{% block title %}Section Roster - {{ section.name }} - {{ SCHOOL_NAME }}{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-  <h1 class="text-2xl font-bold text-slate-800 dark:text-white mb-4">Section Roster: {{ section.grade_level.name }} - {{ section.name }}</h1>
-  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-4 mb-4">
-    <p class="text-sm text-slate-600 dark:text-slate-300">Capacity: {{ capacity_used }} / {{ section.capacity }} ({{ capacity_percentage }}%)</p>
+<div class="max-w-7xl mx-auto space-y-6">
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'academics:hub' %}" class="hover:underline text-slate-600 dark:text-slate-300">Academic Setup</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">Roster - {{ section.grade_level.name }} ({{ section.name }})</span>
+  </nav>
+
+  <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Section Roster: {{ section.grade_level.name }} - {{ section.name }}</h1>
+      <p class="text-sm text-slate-600 dark:text-slate-400 mt-1">Capacity: {{ capacity_used }} / {{ section.capacity }} ({{ capacity_percentage }}% enrolled)</p>
+    </div>
   </div>
-  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-4">
-    <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
-      <thead>
-        <tr>
-          <th class="px-4 py-2 text-left text-xs font-medium text-slate-500 uppercase">Admission #</th>
-          <th class="px-4 py-2 text-left text-xs font-medium text-slate-500 uppercase">Student Name</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
-        {% for enrollment in enrollments %}
-        <tr>
-          <td class="px-4 py-2 font-mono text-sm text-slate-900 dark:text-white">{{ enrollment.student.admission_number }}</td>
-          <td class="px-4 py-2 text-sm text-slate-900 dark:text-white">{{ enrollment.student.get_full_name }}</td>
-        </tr>
-        {% empty %}
-        <tr>
-          <td colspan="2" class="px-4 py-4 text-center text-sm text-slate-500">No active enrollments in this section.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+
+  <div class="bg-white dark:bg-slate-800 shadow rounded-xl p-6 border border-slate-200 dark:border-slate-700">
+    <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-50 dark:bg-slate-700/50 text-xs uppercase text-slate-500 border-b">
+          <tr>
+            <th class="px-4 py-3">Admission #</th>
+            <th class="px-4 py-3">Student Name</th>
+            <th class="px-4 py-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+          {% for enrollment in enrollments %}
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+            <td class="px-4 py-3 font-mono text-sm font-semibold text-slate-900 dark:text-white">{{ enrollment.student.admission_number }}</td>
+            <td class="px-4 py-3 text-sm text-slate-900 dark:text-white">{{ enrollment.student.get_full_name }}</td>
+            <td class="px-4 py-3 text-right">
+              <a href="{% url 'students:profile' enrollment.student.id %}" class="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline">View Profile</a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="3" class="px-4 py-6 text-center text-xs text-slate-500">No active enrollments in this section.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 {% endblock %}
+
