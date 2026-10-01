@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Section Roster - {{ section.name }} - Al-Hikmah Primary School{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+  <h1 class="text-2xl font-bold text-slate-800 dark:text-white mb-4">Section Roster: {{ section.grade_level.name }} - {{ section.name }}</h1>
+  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-4 mb-4">
+    <p class="text-sm text-slate-600 dark:text-slate-300">Capacity: {{ capacity_used }} / {{ section.capacity }} ({{ capacity_percentage }}%)</p>
+  </div>
+  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-4">
+    <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
+      <thead>
+        <tr>
+          <th class="px-4 py-2 text-left text-xs font-medium text-slate-500 uppercase">Admission #</th>
+          <th class="px-4 py-2 text-left text-xs font-medium text-slate-500 uppercase">Student Name</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+        {% for enrollment in enrollments %}
+        <tr>
+          <td class="px-4 py-2 font-mono text-sm text-slate-900 dark:text-white">{{ enrollment.student.admission_number }}</td>
+          <td class="px-4 py-2 text-sm text-slate-900 dark:text-white">{{ enrollment.student.get_full_name }}</td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="2" class="px-4 py-4 text-center text-sm text-slate-500">No active enrollments in this section.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

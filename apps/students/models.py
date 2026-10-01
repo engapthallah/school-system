@@ -1,0 +1,258 @@
+import uuid
+from django.db import models
+from django.db.models import Q, UniqueConstraint
+from django.conf import settings
+from simple_history.models import HistoricalRecords
+from apps.core.models import BaseModel
+from apps.accounts.utils import normalize_phone_number
+
+
+class AdmissionCounter(models.Model):
+    """Atomic counter table for generating sequential admission numbers per year."""
+    year = models.PositiveIntegerField(primary_key=True)
+    last_sequence = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'Admission Counter'
+        verbose_name_plural = 'Admission Counters'
+
+    def __str__(self):
+        return f"Year {self.year}: Last Seq {self.last_sequence}"
+
+
+class StudentStatus:
+    APPLICANT = 'APPLICANT'
+    ACTIVE = 'ACTIVE'
+    SUSPENDED = 'SUSPENDED'
+    TRANSFERRED = 'TRANSFERRED'
+    GRADUATED = 'GRADUATED'
+    WITHDRAWN = 'WITHDRAWN'
+
+    CHOICES = [
+        (APPLICANT, 'Applicant'),
+        (ACTIVE, 'Active'),
+        (SUSPENDED, 'Suspended'),
+        (TRANSFERRED, 'Transferred'),
+        (GRADUATED, 'Graduated'),
+        (WITHDRAWN, 'Withdrawn'),
+    ]
+
+
+class Student(BaseModel):
+    """Student model storing primary demographic, status, and sensitive medical info."""
+    GENDER_CHOICES = [
+        ('MALE', 'Male'),
+        ('FEMALE', 'Female'),
+        ('OTHER', 'Other'),
+    ]
+
+    admission_number = models.CharField(
+        max_length=50,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Unique admission number assigned on final active/applicant confirmation."
+    )
+    first_name = models.CharField(max_length=100)
+    middle_name = models.CharField(max_length=100, blank=True, default='')
+    last_name = models.CharField(max_length=100)
+    preferred_name = models.CharField(max_length=100, blank=True, default='')
+
+    date_of_birth = models.DateField()
+    gender = models.CharField(max_length=20, choices=GENDER_CHOICES)
+    photo = models.ImageField(upload_to='photos/', null=True, blank=True)
+    home_address = models.TextField(blank=True, default='')
+    previous_school = models.CharField(max_length=255, blank=True, default='')
+    admission_date = models.DateField(null=True, blank=True)
+
+    notes = models.TextField(blank=True, default='', help_text="Staff internal notes.")
+    medical_alerts = models.TextField(blank=True, default='', help_text="Sensitive medical alerts / allergies.")
+
+    status = models.CharField(max_length=30, choices=StudentStatus.CHOICES, default=StudentStatus.APPLICANT, db_index=True)
+    is_archived = models.BooleanField(default=False, db_index=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['first_name', 'last_name']
+
+    def __str__(self):
+        name = f"{self.first_name} {self.last_name}"
+        if self.admission_number:
+            return f"{name} ({self.admission_number})"
+        return f"{name} [Draft]"
+
+    @property
+    def get_full_name(self):
+        if self.middle_name:
+            return f"{self.first_name} {self.middle_name} {self.last_name}"
+        return f"{self.first_name} {self.last_name}"
+
+
+class StudentStatusChange(BaseModel):
+    """Audit log tracking student status transitions."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='status_changes')
+    old_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES)
+    new_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES)
+    reason = models.TextField(blank=True, default='')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"{self.student} status: {self.old_status} -> {self.new_status}"
+
+
+class Guardian(BaseModel):
+    """Guardian model representing parents or legal guardians."""
+    full_name = models.CharField(max_length=255)
+    phone_number = models.CharField(max_length=30, db_index=True, help_text="E.164 normalized phone number (Shared across siblings).")
+    alternate_phone = models.CharField(max_length=30, blank=True, default='')
+    email = models.EmailField(null=True, blank=True)
+    occupation = models.CharField(max_length=150, blank=True, default='')
+    address = models.TextField(blank=True, default='')
+    national_id_number = models.CharField(max_length=100, blank=True, default='', help_text="Sensitive national ID number.")
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='guardians')
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['full_name']
+
+    def __str__(self):
+        return f"{self.full_name} ({self.phone_number})"
+
+    def save(self, *args, **kwargs):
+        if self.phone_number:
+            self.phone_number = normalize_phone_number(self.phone_number)
+        if self.alternate_phone:
+            try:
+                self.alternate_phone = normalize_phone_number(self.alternate_phone)
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
+
+
+class StudentGuardian(BaseModel):
+    """Relationship mapping between Student and Guardian with primary contact constraint."""
+    RELATIONSHIP_CHOICES = [
+        ('FATHER', 'Father'),
+        ('MOTHER', 'Mother'),
+        ('UNCLE', 'Uncle'),
+        ('AUNT', 'Aunt'),
+        ('GUARDIAN', 'Guardian'),
+        ('OTHER', 'Other'),
+    ]
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='student_guardians')
+    guardian = models.ForeignKey(Guardian, on_delete=models.CASCADE, related_name='guardian_students')
+    relationship = models.CharField(max_length=50, choices=RELATIONSHIP_CHOICES)
+    is_primary_contact = models.BooleanField(default=False)
+    is_emergency_contact = models.BooleanField(default=True)
+    is_financial_responsible = models.BooleanField(default=False)
+    may_pick_up = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(fields=['student', 'guardian'], name='unique_student_guardian'),
+            UniqueConstraint(fields=['student'], condition=Q(is_primary_contact=True), name='unique_primary_contact_per_student'),
+        ]
+
+    def __str__(self):
+        return f"{self.guardian.full_name} ({self.relationship}) -> {self.student}"
+
+
+class EnrollmentStatus:
+    ENROLLED = 'ENROLLED'
+    COMPLETED = 'COMPLETED'
+    REPEATED = 'REPEATED'
+    WITHDRAWN = 'WITHDRAWN'
+
+    CHOICES = [
+        (ENROLLED, 'Enrolled'),
+        (COMPLETED, 'Completed'),
+        (REPEATED, 'Repeated'),
+        (WITHDRAWN, 'Withdrawn'),
+    ]
+
+
+class Enrollment(BaseModel):
+    """Academic Year enrollment record binding a Student to a Section."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='enrollments')
+    academic_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='student_enrollments')
+    section = models.ForeignKey('academics.Section', on_delete=models.PROTECT, related_name='student_enrollments')
+    status = models.CharField(max_length=30, choices=EnrollmentStatus.CHOICES, default=EnrollmentStatus.ENROLLED)
+
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+
+    capacity_override_reason = models.TextField(blank=True, default='')
+    capacity_override_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='capacity_overrides'
+    )
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['-start_date']
+        constraints = [
+            UniqueConstraint(
+                fields=['student', 'academic_year'],
+                condition=Q(status='ENROLLED'),
+                name='unique_active_enrollment_per_year'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.student} in {self.section} ({self.academic_year.name})"
+
+
+class StudentDocument(BaseModel):
+    """Private document attachments stored securely outside static/media roots."""
+    DOCUMENT_TYPES = [
+        ('BIRTH_CERTIFICATE', 'Birth Certificate'),
+        ('PREVIOUS_REPORT', 'Previous School Report'),
+        ('IMMUNISATION_RECORD', 'Immunisation Record'),
+        ('OTHER', 'Other Document'),
+    ]
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='documents')
+    document_type = models.CharField(max_length=50, choices=DOCUMENT_TYPES)
+    file = models.FileField(upload_to='documents/')
+    original_filename = models.CharField(max_length=255)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.get_document_type_display()} for {self.student}"
+
+
+class PromotionRun(BaseModel):
+    """Audit log of yearly student promotions."""
+    source_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='promotion_source_runs')
+    target_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='promotion_target_runs')
+    executed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    executed_at = models.DateTimeField(auto_now_add=True)
+    summary = models.JSONField(default=dict, blank=True)
+    is_rolled_back = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-executed_at']
+        constraints = [
+            UniqueConstraint(
+                fields=['source_year', 'target_year'],
+                condition=Q(is_rolled_back=False),
+                name='unique_active_promotion_run_per_pair'
+            )
+        ]
+
+    def __str__(self):
+        return f"Promotion {self.source_year.name} -> {self.target_year.name} ({'Rolled Back' if self.is_rolled_back else 'Active'})"

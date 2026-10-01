@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}{{ student.get_full_name }} - Profile - Al-Hikmah Primary School{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+  <h1 class="text-2xl font-bold text-slate-800 dark:text-white mb-4">{{ student.get_full_name }}</h1>
+  <div class="bg-white dark:bg-slate-800 shadow rounded-lg p-6 space-y-4">
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <span class="block text-xs text-slate-500 uppercase">Admission Number</span>
+        <span class="font-mono text-sm text-slate-900 dark:text-white">{{ student.admission_number|default:"Pending" }}</span>
+      </div>
+      <div>
+        <span class="block text-xs text-slate-500 uppercase">Status</span>
+        <span class="text-sm font-semibold text-slate-900 dark:text-white">{{ student.get_status_display }}</span>
+      </div>
+      <div>
+        <span class="block text-xs text-slate-500 uppercase">Date of Birth</span>
+        <span class="text-sm text-slate-900 dark:text-white">{{ student.date_of_birth }}</span>
+      </div>
+      <div>
+        <span class="block text-xs text-slate-500 uppercase">Gender</span>
+        <span class="text-sm text-slate-900 dark:text-white">{{ student.get_gender_display }}</span>
+      </div>
+      {% if can_view_sensitive_student %}
+      <div class="col-span-2">
+        <span class="block text-xs text-slate-500 uppercase">Medical Alerts</span>
+        <span class="text-sm text-red-600 dark:text-red-400 font-medium">{{ student.medical_alerts|default:"None" }}</span>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Guardians Section -->
+    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+      <h2 class="text-lg font-semibold text-slate-800 dark:text-white mb-2">Guardians</h2>
+      {% for sg in student_guardians %}
+      <div class="p-3 bg-slate-50 dark:bg-slate-700/50 rounded flex justify-between items-center mb-2">
+        <div>
+          <p class="font-medium text-sm text-slate-900 dark:text-white">{{ sg.guardian.full_name }} ({{ sg.get_relationship_display }})</p>
+          <p class="text-xs text-slate-500">{{ sg.guardian.phone_number }}</p>
+          {% if can_view_sensitive_guardian and sg.guardian.national_id_number %}
+          <p class="text-xs text-slate-500">National ID: {{ sg.guardian.national_id_number }}</p>
+          {% endif %}
+        </div>
+      </div>
+      {% empty %}
+      <p class="text-sm text-slate-500">No guardians attached.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
