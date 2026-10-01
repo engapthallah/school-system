@@ -143,7 +143,7 @@ def enroll_student_in_section(student, section, academic_year, start_date=None, 
         section=locked_section,
         status=EnrollmentStatus.ENROLLED,
         start_date=start_date,
-        capacity_override_reason=capacity_override_reason,
+        capacity_override_reason=capacity_override_reason or "",
         capacity_override_by=capacity_override_by if capacity_override_reason else None
     )
 
@@ -201,3 +201,146 @@ def create_parent_account_for_guardian(guardian, actor, confirmed_user_id=None):
     guardian.save()
 
     return {'requires_confirmation': False, 'linked_user': new_user, 'temp_password': temp_password}
+
+
+def calculate_age_warning(date_of_birth, academic_year, grade_level):
+    """Calculates student age on year start date and compares against grade min/max age limits."""
+    if not date_of_birth or not academic_year or not grade_level:
+        return None
+
+    year_start = academic_year.start_date
+    age = year_start.year - date_of_birth.year - ((year_start.month, year_start.day) < (date_of_birth.month, date_of_birth.day))
+
+    warnings = []
+    if grade_level.min_age_years and age < grade_level.min_age_years:
+        warnings.append(f"Student age ({age} yrs) is below the recommended minimum age ({grade_level.min_age_years} yrs) for {grade_level.name}.")
+
+    if grade_level.max_age_years and age > grade_level.max_age_years:
+        warnings.append(f"Student age ({age} yrs) exceeds the recommended maximum age ({grade_level.max_age_years} yrs) for {grade_level.name}.")
+
+    return {'age': age, 'warnings': warnings} if warnings else {'age': age, 'warnings': []}
+
+
+@transaction.atomic
+def save_student_applicant(student_data, guardian_data_list, actor=None):
+    """Saves or updates a draft student APPLICANT. Holds no seat and assigns no admission number."""
+    student_id = student_data.get('id')
+    if student_id:
+        student = Student.objects.select_for_update().get(id=student_id)
+        for key, val in student_data.items():
+            if key != 'id':
+                setattr(student, key, val)
+        student.save()
+    else:
+        student_data['status'] = StudentStatus.APPLICANT
+        student = Student.objects.create(**student_data)
+
+    # Link/create guardians
+    for g_item in guardian_data_list:
+        guardian_id = g_item.get('guardian_id')
+        if guardian_id:
+            guardian = Guardian.objects.get(id=guardian_id)
+        else:
+            guardian = Guardian.objects.create(
+                full_name=g_item['full_name'],
+                phone_number=g_item['phone_number'],
+                email=g_item.get('email', ''),
+                national_id_number=g_item.get('national_id_number', '')
+            )
+        
+        StudentGuardian.objects.get_or_create(
+            student=student,
+            guardian=guardian,
+            defaults={
+                'relationship': g_item.get('relationship', 'GUARDIAN'),
+                'is_primary_contact': g_item.get('is_primary_contact', False)
+            }
+        )
+
+    return student
+
+
+@transaction.atomic
+def confirm_student_admission(student, section, academic_year, actor, capacity_override_reason=None, duplicate_acknowledged=False):
+    """Atomically assigns admission number, enrolls in section, activates student, and logs duplicate audit if applicable."""
+    # 1. Enroll in section (locking section for capacity)
+    enrollment = enroll_student_in_section(
+        student=student,
+        section=section,
+        academic_year=academic_year,
+        start_date=timezone.now().date(),
+        capacity_override_reason=capacity_override_reason,
+        capacity_override_by=actor if capacity_override_reason else None
+    )
+
+    # 2. Update status to ACTIVE (triggers admission number generation)
+    update_student_status(student, StudentStatus.ACTIVE, reason="Admission confirmed", actor=actor)
+
+    if duplicate_acknowledged:
+        record_auth_event(
+            request=None,
+            event_type=AuthEvent.EVENT_LOGIN_SUCCESS,
+            user=actor,
+            details={'action': 'duplicate_student_acknowledged', 'student_id': str(student.id), 'admission_number': student.admission_number}
+        )
+
+    return student, enrollment
+
+
+def sanitize_csv_cell(value):
+    """Sanitizes CSV cell string to prevent formula injection by prefixing = + - @ with single quote."""
+    if value is None:
+        return ""
+    val_str = str(value)
+    if val_str.startswith(('=', '+', '-', '@')):
+        return f"'{val_str}"
+    return val_str
+
+
+@transaction.atomic
+def generate_students_csv_export(user, search_query='', grade_id=None, section_id=None, status=None, year_id=None):
+    """Generates sanitized CSV text for Student Directory or Section Roster, auditing export action."""
+    if not user_has_any_role(user, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR]):
+        raise ValidationError("Only Admin, Head Teacher, and Registrar roles can export CSV data.")
+
+    from apps.students.selectors import get_directory_students_queryset
+    qs = get_directory_students_queryset(user, search_query, grade_id, section_id, status, year_id)
+
+    import csv
+    import io
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    # Header without sensitive fields (medical_alerts, notes, national_id_number excluded)
+    headers = ["Admission Number", "First Name", "Last Name", "Gender", "Date of Birth", "Status", "Guardians"]
+    writer.writerow([sanitize_csv_cell(h) for h in headers])
+
+    count = 0
+    for student in qs:
+        count += 1
+        guardians_str = "; ".join([f"{sg.guardian.full_name} ({sg.guardian.phone_number})" for sg in student.student_guardians.all()])
+        row = [
+            student.admission_number or "Pending",
+            student.first_name,
+            student.last_name,
+            student.get_gender_display(),
+            str(student.date_of_birth),
+            student.get_status_display(),
+            guardians_str
+        ]
+        writer.writerow([sanitize_csv_cell(cell) for cell in row])
+
+    # Record Audit Event
+    record_auth_event(
+        request=None,
+        event_type=AuthEvent.EVENT_LOGIN_SUCCESS,
+        user=user,
+        details={
+            'action': 'csv_export_generated',
+            'row_count': count,
+            'filters': {'q': search_query, 'grade_id': str(grade_id), 'section_id': str(section_id), 'status': status, 'year_id': str(year_id)}
+        }
+    )
+
+    return output.getvalue(), count
+
