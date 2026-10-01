@@ -215,6 +215,36 @@ class Enrollment(BaseModel):
         return f"{self.student} in {self.section} ({self.academic_year.name})"
 
 
+class CapacityOverrideStatus:
+    PENDING = 'PENDING'
+    APPROVED = 'APPROVED'
+    REJECTED = 'REJECTED'
+
+    CHOICES = [
+        (PENDING, 'Pending'),
+        (APPROVED, 'Approved'),
+        (REJECTED, 'Rejected'),
+    ]
+
+
+class CapacityOverrideRequest(BaseModel):
+    """Capacity override request created when a section is at capacity."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='capacity_override_requests')
+    section = models.ForeignKey('academics.Section', on_delete=models.CASCADE, related_name='capacity_override_requests')
+    academic_year = models.ForeignKey('academics.AcademicYear', on_delete=models.CASCADE, related_name='capacity_override_requests')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='requested_capacity_overrides')
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=CapacityOverrideStatus.CHOICES, default=CapacityOverrideStatus.PENDING, db_index=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='decided_capacity_overrides')
+    decision_note = models.TextField(blank=True, default='')
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Override request for {self.student} in {self.section} ({self.status})"
+
+
 class StudentDocument(BaseModel):
     """Private document attachments stored securely outside static/media roots."""
     DOCUMENT_TYPES = [
@@ -226,13 +256,21 @@ class StudentDocument(BaseModel):
 
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=50, choices=DOCUMENT_TYPES)
-    file = models.FileField(upload_to='documents/')
+    file_path = models.CharField(max_length=500, default='', help_text="Relative private storage path (UUID name).")
     original_filename = models.CharField(max_length=255)
+    file_size = models.PositiveIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True, default='')
+    detected_content_type = models.CharField(max_length=100, blank=True, default='')
+    is_archived = models.BooleanField(default=False, db_index=True)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        ordering = ['-uploaded_at']
+
     def __str__(self):
         return f"{self.get_document_type_display()} for {self.student}"
+
 
 
 class PromotionRun(BaseModel):

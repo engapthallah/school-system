@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Pending Capacity Overrides - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+  
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'students:directory' %}" class="hover:underline text-slate-600 dark:text-slate-300">Students Directory</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">Pending Overrides</span>
+  </nav>
+
+  <div class="flex justify-between items-center">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Section Capacity Override Requests</h1>
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Review and decide applicant section capacity limit override requests</p>
+    </div>
+  </div>
+
+  <div class="bg-white dark:bg-slate-800 shadow rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+    {% if pending_requests %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase font-semibold text-slate-500 dark:text-slate-400">
+          <tr>
+            <th class="p-3">Student / Applicant</th>
+            <th class="p-3">Requested Section</th>
+            <th class="p-3">Requested By</th>
+            <th class="p-3">Reason</th>
+            <th class="p-3">Date Requested</th>
+            <th class="p-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+          {% for req in pending_requests %}
+          <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
+            <td class="p-3 font-semibold text-slate-900 dark:text-white">{{ req.student.get_full_name }}</td>
+            <td class="p-3 text-slate-600 dark:text-slate-300">{{ req.section.grade_level.name }} - {{ req.section.name }}</td>
+            <td class="p-3 text-slate-600 dark:text-slate-300">{{ req.requested_by.get_full_name }}</td>
+            <td class="p-3 text-slate-600 dark:text-slate-300">{{ req.reason }}</td>
+            <td class="p-3 text-slate-500 dark:text-slate-400">{{ req.created_at|date:"M d, Y H:i" }}</td>
+            <td class="p-3 text-right space-x-2">
+              <form method="post" action="{% url 'students:decide_override' req.id %}" class="inline-flex space-x-2">
+                {% csrf_token %}
+                <input type="text" name="decision_note" placeholder="Decision note..." class="input-field text-xs py-1 px-2 w-36">
+                <button type="submit" name="action" value="APPROVE" class="btn-primary text-xs py-1 px-3">Approve</button>
+                <button type="submit" name="action" value="REJECT" class="btn-secondary text-xs py-1 px-3 text-rose-600">Reject</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="p-12 text-center text-slate-500 dark:text-slate-400">
+      <p class="text-sm font-medium">No pending capacity override requests.</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

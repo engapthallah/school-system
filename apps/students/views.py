@@ -22,7 +22,7 @@ from apps.students.services import (
 
 
 class AdmissionWizardView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
-    """Multi-step HTMX Admission Wizard view."""
+    """Multi-step HTMX Admission Wizard view storing drafts directly in the database as APPLICANT models."""
     allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR]
     template_name = 'students/admission_wizard.html'
 
@@ -32,29 +32,39 @@ class AdmissionWizardView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
         
         step = int(self.request.GET.get('step', 1))
         context['step'] = step
+
+        applicant_id = self.request.GET.get('applicant_id') or self.request.POST.get('applicant_id')
+        applicant = None
+        if applicant_id:
+            applicant = Student.objects.filter(id=applicant_id, status=StudentStatus.APPLICANT).first()
+        context['applicant'] = applicant
         
         allowed_fields = get_student_field_allowlist(user)
         context['can_view_sensitive'] = ('medical_alerts' in allowed_fields)
 
         context['academic_years'] = AcademicYear.objects.filter(is_active=True)
         context['grade_levels'] = GradeLevel.objects.filter(is_active=True)
-        context['sections'] = Section.objects.filter(is_active=True)
+        context['sections'] = Section.objects.filter(is_active=True).select_related('grade_level', 'academic_year')
 
         return context
 
     def post(self, request, *args, **kwargs):
         user = request.user
         action = request.POST.get('action')
+        applicant_id = request.POST.get('applicant_id')
 
-        if action == 'save_applicant':
+        if action in ['save_applicant', 'next_step']:
             student_data = {
                 'first_name': request.POST.get('first_name', '').strip(),
                 'last_name': request.POST.get('last_name', '').strip(),
-                'date_of_birth': request.POST.get('date_of_birth'),
+                'date_of_birth': request.POST.get('date_of_birth') or '2015-01-01',
                 'gender': request.POST.get('gender', 'MALE'),
                 'medical_alerts': request.POST.get('medical_alerts', ''),
                 'notes': request.POST.get('notes', ''),
             }
+            if applicant_id:
+                student_data['id'] = applicant_id
+
             guardian_data_list = []
             if request.POST.get('guardian_name'):
                 guardian_data_list.append({
@@ -65,11 +75,35 @@ class AdmissionWizardView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
                 })
             
             student = save_student_applicant(student_data, guardian_data_list, actor=user)
-            messages.success(request, f"Saved applicant draft for {student.get_full_name()}. Admission number not assigned.")
+
+            if action == 'save_applicant':
+                messages.success(request, f"Saved applicant draft for {student.get_full_name()} in database. Resume later enabled.")
+                return redirect(f"{request.path}?applicant_id={student.id}&step=1")
+            else:
+                next_step = int(request.POST.get('step', 1)) + 1
+                return redirect(f"{request.path}?applicant_id={student.id}&step={next_step}")
+
+        elif action == 'request_override':
+            from apps.students.services import create_capacity_override_request
+            student_id = request.POST.get('student_id') or applicant_id
+            student = get_object_or_404(Student, id=student_id)
+            section_id = request.POST.get('section_id')
+            section = get_object_or_404(Section, id=section_id)
+            reason = request.POST.get('capacity_override_reason', '')
+
+            create_capacity_override_request(
+                student=student,
+                section=section,
+                academic_year=section.academic_year,
+                requested_by=user,
+                reason=reason,
+                request=request
+            )
+            messages.info(request, f"Capacity override requested for {student.get_full_name()}. Request submitted to Admin/Head Teacher for approval.")
             return redirect('students:directory')
 
         elif action == 'confirm_admission':
-            student_id = request.POST.get('student_id')
+            student_id = request.POST.get('student_id') or applicant_id
             student = get_object_or_404(Student, id=student_id)
             section_id = request.POST.get('section_id')
             section = get_object_or_404(Section, id=section_id)
@@ -78,17 +112,20 @@ class AdmissionWizardView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
             override_reason = request.POST.get('capacity_override_reason', '')
             dup_ack = request.POST.get('duplicate_acknowledged') == 'true'
 
-            student, enrollment = confirm_student_admission(
-                student=student,
-                section=section,
-                academic_year=year,
-                actor=user,
-                capacity_override_reason=override_reason,
-                duplicate_acknowledged=dup_ack
-            )
-
-            messages.success(request, f"Confirmed admission for {student.get_full_name()}. Assigned Admission #{student.admission_number}.")
-            return redirect('students:profile', pk=student.id)
+            try:
+                student, enrollment = confirm_student_admission(
+                    student=student,
+                    section=section,
+                    academic_year=year,
+                    actor=user,
+                    capacity_override_reason=override_reason,
+                    duplicate_acknowledged=dup_ack
+                )
+                messages.success(request, f"Confirmed admission for {student.get_full_name()}. Assigned Admission #{student.admission_number}.")
+                return redirect('students:profile', pk=student.id)
+            except Exception as e:
+                messages.error(request, f"Admission failed: {str(e)}")
+                return redirect(f"{request.path}?applicant_id={student.id}&step=4")
 
         return redirect('students:directory')
 
@@ -237,4 +274,46 @@ class CreateParentAccountView(LoginRequiredMixin, RoleRequiredMixin, View):
             messages.success(request, f"Linked {guardian.full_name} to existing account {res['linked_user'].get_full_name}.")
 
         return redirect('students:profile', pk=request.POST.get('student_id') or guardian.guardian_students.first().student.id)
+
+
+class PendingOverridesView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
+    """Pending section capacity override requests view for Admin and Head Teacher."""
+    allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]
+    template_name = 'students/pending_overrides.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        from apps.students.models import CapacityOverrideRequest, CapacityOverrideStatus
+        context['pending_requests'] = CapacityOverrideRequest.objects.filter(
+            status=CapacityOverrideStatus.PENDING
+        ).select_related('student', 'section__grade_level', 'academic_year', 'requested_by')
+        return context
+
+
+class DecideOverrideRequestView(LoginRequiredMixin, RoleRequiredMixin, View):
+    """Action view to approve or reject a capacity override request."""
+    allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]
+
+    def post(self, request, pk, *args, **kwargs):
+        from apps.students.models import CapacityOverrideRequest
+        from apps.students.services import decide_capacity_override_request
+
+        override_req = get_object_or_404(CapacityOverrideRequest, pk=pk)
+        action = request.POST.get('action')  # APPROVE or REJECT
+        decision_note = request.POST.get('decision_note', '')
+
+        try:
+            decide_capacity_override_request(
+                override_req=override_req,
+                action=action,
+                decided_by=request.user,
+                decision_note=decision_note,
+                request=request
+            )
+            messages.success(request, f"Capacity override request for {override_req.student} successfully {action.lower()}d.")
+        except Exception as e:
+            messages.error(request, f"Error processing override decision: {str(e)}")
+
+        return redirect('students:pending_overrides')
+
 

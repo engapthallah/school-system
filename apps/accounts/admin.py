@@ -41,3 +41,13 @@ class AuthEventAdmin(admin.ModelAdmin):
     list_filter = ('event_type', 'timestamp')
     search_fields = ('user__phone_number', 'user__email', 'username_or_phone_attempted', 'ip_address')
     readonly_fields = ('id', 'user', 'username_or_phone_attempted', 'event_type', 'ip_address', 'user_agent', 'timestamp', 'details')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+

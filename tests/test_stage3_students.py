@@ -13,6 +13,7 @@ from apps.students.services import (
     sanitize_csv_cell, generate_students_csv_export, update_student_status
 )
 from apps.accounts.models import User, Role, AuthEvent
+from apps.core.models import AuditEvent
 from apps.accounts.permissions import RoleCode
 
 
@@ -112,9 +113,9 @@ def test_duplicate_acknowledgement_audited(db, admin_user, stage3_setup):
         duplicate_acknowledged=True
     )
 
-    event = AuthEvent.objects.filter(user=admin_user, event_type=AuthEvent.EVENT_LOGIN_SUCCESS).first()
+    event = AuditEvent.objects.filter(actor=admin_user, event_type='DUPLICATE_STUDENT_ACKNOWLEDGED').first()
     assert event is not None
-    assert event.details.get('action') == 'duplicate_student_acknowledged'
+    assert event.object_id == str(student.id)
 
 
 def test_age_warning_calculation(stage3_setup):
@@ -190,9 +191,9 @@ def test_csv_export_formula_injection_protection_and_audit(db, admin_user, stage
     assert "national_id_number" not in csv_data
 
     # Confirm audit log
-    event = AuthEvent.objects.filter(user=admin_user, event_type=AuthEvent.EVENT_LOGIN_SUCCESS).first()
+    event = AuditEvent.objects.filter(actor=admin_user, event_type='CSV_EXPORT_GENERATED').first()
     assert event is not None
-    assert event.details.get('action') == 'csv_export_generated'
+    assert event.metadata.get('row_count') == row_count
 
 
 def test_change_history_masking(db, create_roles, admin_user, stage3_setup):

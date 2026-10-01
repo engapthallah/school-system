@@ -1,9 +1,18 @@
 import pytest
+from django.db import connection
 from django.contrib.auth import get_user_model
 from apps.accounts.models import Role, UserProfile
 from apps.accounts.permissions import RoleCode
 
 User = get_user_model()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def guard_postgresql_only(django_db_setup, django_db_blocker):
+    """Abort test session immediately if database vendor is not PostgreSQL."""
+    with django_db_blocker.unblock():
+        if connection.vendor != "postgresql":
+            pytest.exit(f"Test session aborted: Database vendor must be PostgreSQL (found {connection.vendor})", returncode=1)
 
 
 @pytest.fixture(autouse=True)

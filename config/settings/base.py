@@ -70,12 +70,25 @@ SCHOOL_NAME = config('SCHOOL_NAME', default='School Management System')
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-# Database
-# Default sqlite fallback for unit testing without docker if needed, overridden in dev/prod
+# Database Configuration (PostgreSQL Only)
+DB_NAME = config('POSTGRES_DB', default='')
+DB_USER = config('POSTGRES_USER', default='')
+DB_PASSWORD = config('POSTGRES_PASSWORD', default='')
+DB_HOST = config('POSTGRES_HOST', default='localhost')
+DB_PORT = config('POSTGRES_PORT', default='5432')
+
+if not DB_NAME or not DB_USER:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("POSTGRES_DB and POSTGRES_USER environment variables must be configured.")
+
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': DB_NAME,
+        'USER': DB_USER,
+        'PASSWORD': DB_PASSWORD,
+        'HOST': DB_HOST,
+        'PORT': DB_PORT,
     }
 }
 

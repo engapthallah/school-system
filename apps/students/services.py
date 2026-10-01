@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.conf import settings
 from django.utils import timezone
 
+from apps.core.services import record_audit_event
 from apps.accounts.models import User, AuthEvent
 from apps.accounts.permissions import RoleCode, user_has_any_role
 from apps.accounts.services import record_auth_event
@@ -11,7 +12,8 @@ from apps.accounts.utils import normalize_phone_number
 from apps.academics.models import Section, AcademicYear
 from apps.students.models import (
     Student, Guardian, StudentGuardian, Enrollment, StudentStatus, EnrollmentStatus,
-    StudentStatusChange, AdmissionCounter, StudentDocument, PromotionRun
+    StudentStatusChange, AdmissionCounter, StudentDocument, PromotionRun,
+    CapacityOverrideRequest, CapacityOverrideStatus
 )
 
 _ROLLBACK_BLOCKERS = []
@@ -109,6 +111,15 @@ def update_student_status(student, new_status, reason="", actor=None):
         actor=actor
     )
 
+    record_audit_event(
+        request=None,
+        event_type='STUDENT_STATUS_CHANGED',
+        actor=actor,
+        object_type='Student',
+        object_id=student.id,
+        metadata={'old_status': old_status, 'new_status': new_status, 'reason': reason}
+    )
+
     return student
 
 
@@ -174,11 +185,13 @@ def create_parent_account_for_guardian(guardian, actor, confirmed_user_id=None):
         guardian.user = existing_user
         guardian.save()
 
-        record_auth_event(
+        record_audit_event(
             request=None,
-            event_type=AuthEvent.EVENT_LOGIN_SUCCESS,
-            user=actor,
-            details={'action': 'link_existing_parent_account', 'guardian_id': str(guardian.id), 'user_id': str(existing_user.id)}
+            event_type='PARENT_ACCOUNT_LINKED',
+            actor=actor,
+            object_type='Guardian',
+            object_id=guardian.id,
+            metadata={'action': 'link_existing_parent_account', 'user_id': str(existing_user.id)}
         )
 
         return {'requires_confirmation': False, 'linked_user': existing_user}
@@ -201,6 +214,101 @@ def create_parent_account_for_guardian(guardian, actor, confirmed_user_id=None):
     guardian.save()
 
     return {'requires_confirmation': False, 'linked_user': new_user, 'temp_password': temp_password}
+
+
+@transaction.atomic
+def create_capacity_override_request(student, section, academic_year, requested_by, reason, request=None):
+    """Creates a CapacityOverrideRequest when a section is at capacity. Student stays un-enrolled."""
+    if not user_has_any_role(requested_by, [RoleCode.REGISTRAR, RoleCode.ADMIN]):
+        raise ValidationError("Only Registrar or Admin can request a section capacity override.")
+
+    override_req = CapacityOverrideRequest.objects.create(
+        student=student,
+        section=section,
+        academic_year=academic_year,
+        requested_by=requested_by,
+        reason=reason,
+        status=CapacityOverrideStatus.PENDING
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='CAPACITY_OVERRIDE_REQUESTED',
+        actor=requested_by,
+        object_type='CapacityOverrideRequest',
+        object_id=override_req.id,
+        metadata={
+            'student_id': str(student.id),
+            'section_id': str(section.id),
+            'reason': reason
+        }
+    )
+    return override_req
+
+
+@transaction.atomic
+def decide_capacity_override_request(override_req, action, decided_by, decision_note="", request=None):
+    """Approve or reject a CapacityOverrideRequest. A user can never approve their own request."""
+    if override_req.status != CapacityOverrideStatus.PENDING:
+        raise ValidationError("Capacity override request has already been decided.")
+
+    # Rule: Registrar can never approve their own request
+    if str(decided_by.id) == str(override_req.requested_by_id):
+        raise ValidationError("A Registrar or requester can never approve their own capacity override request.")
+
+    if not user_has_any_role(decided_by, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
+        raise ValidationError("Only Admin or Head Teacher can approve or reject a capacity override.")
+
+    if action == 'APPROVE':
+        override_req.status = CapacityOverrideStatus.APPROVED
+        override_req.decided_by = decided_by
+        override_req.decision_note = decision_note
+        override_req.save()
+
+        # Perform actual enrollment using existing row-locking service
+        enroll_student_in_section(
+            student=override_req.student,
+            section=override_req.section,
+            academic_year=override_req.academic_year,
+            capacity_override_reason=override_req.reason,
+            capacity_override_by=decided_by
+        )
+
+        record_audit_event(
+            request=request,
+            event_type='CAPACITY_OVERRIDE_APPROVED',
+            actor=decided_by,
+            object_type='CapacityOverrideRequest',
+            object_id=override_req.id,
+            metadata={
+                'student_id': str(override_req.student.id),
+                'section_id': str(override_req.section.id),
+                'decision_note': decision_note
+            }
+        )
+
+    elif action == 'REJECT':
+        override_req.status = CapacityOverrideStatus.REJECTED
+        override_req.decided_by = decided_by
+        override_req.decision_note = decision_note
+        override_req.save()
+
+        record_audit_event(
+            request=request,
+            event_type='CAPACITY_OVERRIDE_REJECTED',
+            actor=decided_by,
+            object_type='CapacityOverrideRequest',
+            object_id=override_req.id,
+            metadata={
+                'student_id': str(override_req.student.id),
+                'section_id': str(override_req.section.id),
+                'decision_note': decision_note
+            }
+        )
+    else:
+        raise ValidationError(f"Invalid decision action '{action}'.")
+
+    return override_req
 
 
 def calculate_age_warning(date_of_birth, academic_year, grade_level):
@@ -277,22 +385,25 @@ def confirm_student_admission(student, section, academic_year, actor, capacity_o
     update_student_status(student, StudentStatus.ACTIVE, reason="Admission confirmed", actor=actor)
 
     if duplicate_acknowledged:
-        record_auth_event(
+        record_audit_event(
             request=None,
-            event_type=AuthEvent.EVENT_LOGIN_SUCCESS,
-            user=actor,
-            details={'action': 'duplicate_student_acknowledged', 'student_id': str(student.id), 'admission_number': student.admission_number}
+            event_type='DUPLICATE_STUDENT_ACKNOWLEDGED',
+            actor=actor,
+            object_type='Student',
+            object_id=student.id,
+            metadata={'admission_number': student.admission_number}
         )
 
     return student, enrollment
 
 
 def sanitize_csv_cell(value):
-    """Sanitizes CSV cell string to prevent formula injection by prefixing = + - @ with single quote."""
+    """Sanitizes CSV cell string to prevent formula injection by prefixing =, +, -, @, tab, CR with single quote."""
     if value is None:
         return ""
     val_str = str(value)
-    if val_str.startswith(('=', '+', '-', '@')):
+    stripped = val_str.lstrip(' \t\r\n')
+    if stripped.startswith(('=', '+', '-', '@', '\t', '\r')):
         return f"'{val_str}"
     return val_str
 
@@ -331,16 +442,17 @@ def generate_students_csv_export(user, search_query='', grade_id=None, section_i
         writer.writerow([sanitize_csv_cell(cell) for cell in row])
 
     # Record Audit Event
-    record_auth_event(
+    record_audit_event(
         request=None,
-        event_type=AuthEvent.EVENT_LOGIN_SUCCESS,
-        user=user,
-        details={
-            'action': 'csv_export_generated',
+        event_type='CSV_EXPORT_GENERATED',
+        actor=user,
+        object_type='Student',
+        metadata={
             'row_count': count,
             'filters': {'q': search_query, 'grade_id': str(grade_id), 'section_id': str(section_id), 'status': status, 'year_id': str(year_id)}
         }
     )
 
     return output.getvalue(), count
+
 

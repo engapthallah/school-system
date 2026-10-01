@@ -20,3 +20,19 @@ def test_production_settings_fails_without_secret_key(monkeypatch):
     with pytest.raises(ImproperlyConfigured) as exc_info:
         import config.settings.prod  # noqa
     assert "SECRET_KEY" in str(exc_info.value)
+
+
+def test_docker_exposure_no_db_redis_on_all_interfaces():
+    """Test docker-compose.yml fails if DB (5432) or Redis (6379) ports are published on 0.0.0.0 or without loopback binding."""
+    from pathlib import Path
+    compose_path = Path(__file__).resolve().parent.parent / 'docker-compose.yml'
+    content = compose_path.read_text()
+    
+    import re
+    # Match any port line like - "5432:5432" or - "0.0.0.0:5432:5432"
+    port_lines = re.findall(r'-\s*["\']?([^"\':\n]+:)?(5432|6379):', content)
+    for host_prefix, port in port_lines:
+        assert host_prefix.strip(':') == '127.0.0.1', (
+            f"Port {port} in docker-compose.yml must be bound to 127.0.0.1 only (found '{host_prefix}{port}')."
+        )
+

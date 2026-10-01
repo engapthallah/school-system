@@ -16,6 +16,7 @@ from apps.students.services import (
 )
 from apps.accounts.permissions import RoleCode
 from apps.accounts.models import Role, User, AuthEvent
+from apps.core.models import AuditEvent
 
 
 @pytest.fixture
@@ -178,10 +179,10 @@ def test_parent_account_creation_conflict_confirmation(db, create_roles, admin_u
     guardian.refresh_from_db()
     assert guardian.user == existing_user
 
-    # Confirm AuthEvent recorded
-    event = AuthEvent.objects.filter(user=admin_user, event_type=AuthEvent.EVENT_LOGIN_SUCCESS).first()
+    # Confirm AuditEvent recorded
+    event = AuditEvent.objects.filter(actor=admin_user, event_type='PARENT_ACCOUNT_LINKED').first()
     assert event is not None
-    assert event.details.get('action') == 'link_existing_parent_account'
+    assert event.object_id == str(guardian.id)
 
 
 def test_db_constraint_second_primary_contact_raises_integrity_error(db):

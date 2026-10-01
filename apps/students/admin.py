@@ -1,6 +1,9 @@
 from django.contrib import admin
 from simple_history.admin import SimpleHistoryAdmin
-from apps.students.models import Student, Guardian, StudentGuardian, Enrollment, StudentStatusChange, StudentDocument, AdmissionCounter, PromotionRun
+from apps.students.models import (
+    Student, Guardian, StudentGuardian, Enrollment, StudentStatusChange,
+    StudentDocument, AdmissionCounter, PromotionRun, CapacityOverrideRequest
+)
 
 
 @admin.register(AdmissionCounter)
@@ -42,11 +45,19 @@ class StudentStatusChangeAdmin(admin.ModelAdmin):
 
 @admin.register(StudentDocument)
 class StudentDocumentAdmin(admin.ModelAdmin):
-    list_display = ('student', 'document_type', 'original_filename', 'uploaded_by', 'uploaded_at')
-    list_filter = ('document_type', 'uploaded_at')
+    list_display = ('student', 'document_type', 'original_filename', 'file_size', 'is_archived', 'uploaded_by', 'uploaded_at')
+    list_filter = ('document_type', 'is_archived', 'uploaded_at')
+
+
+@admin.register(CapacityOverrideRequest)
+class CapacityOverrideRequestAdmin(admin.ModelAdmin):
+    list_display = ('student', 'section', 'requested_by', 'status', 'decided_by', 'created_at')
+    list_filter = ('status', 'academic_year', 'created_at')
+    search_fields = ('student__first_name', 'student__last_name', 'requested_by__phone_number', 'reason')
 
 
 @admin.register(PromotionRun)
 class PromotionRunAdmin(admin.ModelAdmin):
     list_display = ('source_year', 'target_year', 'executed_by', 'executed_at', 'is_rolled_back')
     list_filter = ('is_rolled_back', 'executed_at')
+
