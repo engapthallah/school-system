@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+
+{% block title %}User Profile - School Management System{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-8">
+    
+    <!-- Profile Header Card -->
+    <div class="glass-card p-6 flex flex-col md:flex-row items-center justify-between gap-6 border border-slate-700">
+        <div class="flex items-center gap-5">
+            <div class="w-16 h-16 rounded-full bg-indigo-600 border-2 border-indigo-400/40 flex items-center justify-center font-bold text-white text-2xl shadow-lg shadow-indigo-600/30">
+                {{ user.first_name|first }}{{ user.last_name|first }}
+            </div>
+            <div>
+                <h1 class="text-xl font-bold text-slate-100">{{ user.get_full_name }}</h1>
+                <p class="text-sm text-slate-400 mt-0.5">Phone: {{ user.phone_number }} {% if user.email %}| Email: {{ user.email }}{% endif %}</p>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    {% for role in roles %}
+                    <span class="badge-indigo">{{ role.name }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        <div>
+            <a href="{% url 'accounts:force_password_change' %}" class="btn-secondary text-xs">
+                Change Password
+            </a>
+        </div>
+    </div>
+
+    <!-- Security Audit History Table -->
+    <div class="glass-card p-6 border border-slate-700">
+        <h2 class="text-lg font-semibold text-slate-100 mb-4 flex items-center gap-2">
+            <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+            Recent Security & Audit Logs
+        </h2>
+
+        <div class="overflow-x-auto rounded-lg border border-slate-700">
+            <table class="w-full text-left text-sm text-slate-300">
+                <thead class="bg-slate-950/60 text-xs uppercase text-slate-400 font-semibold border-b border-slate-700">
+                    <tr>
+                        <th class="px-4 py-3">Timestamp</th>
+                        <th class="px-4 py-3">Event Type</th>
+                        <th class="px-4 py-3">IP Address</th>
+                        <th class="px-4 py-3">Attempted Identifier</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800">
+                    {% for event in recent_events %}
+                    <tr class="hover:bg-slate-800/50 transition">
+                        <td class="px-4 py-3 font-mono text-xs text-slate-400">{{ event.timestamp|date:"Y-m-d H:i:s" }}</td>
+                        <td class="px-4 py-3">
+                            {% if event.event_type == 'LOGIN_SUCCESS' %}
+                                <span class="badge-emerald">Login Success</span>
+                            {% elif event.event_type == 'LOGIN_FAILURE' %}
+                                <span class="badge-rose">Login Failure</span>
+                            {% elif event.event_type == 'PERMISSION_DENIED' %}
+                                <span class="badge-amber">Permission Denied</span>
+                            {% else %}
+                                <span class="badge-indigo">{{ event.event_type }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-3 font-mono text-xs text-slate-400">{{ event.ip_address|default:"127.0.0.1" }}</td>
+                        <td class="px-4 py-3 text-slate-300">{{ event.username_or_phone_attempted }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="4" class="text-center py-6 text-slate-500">No security audit logs found.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+{% endblock %}

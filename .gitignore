@@ -1,0 +1,24 @@
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Databases
+db.sqlite3
+*.sqlite3
+
+# Secrets
+.env
+
+# Python / Django
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+staticfiles/
+media/
+private_media/
+tailwindcss.exe

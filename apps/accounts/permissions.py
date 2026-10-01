@@ -1,0 +1,70 @@
+class RoleCode:
+    ADMIN = 'ADMIN'
+    HEAD_TEACHER = 'HEAD_TEACHER'
+    TEACHER = 'TEACHER'
+    ACCOUNTANT = 'ACCOUNTANT'
+    REGISTRAR = 'REGISTRAR'
+    PARENT = 'PARENT'
+
+    CHOICES = [
+        (ADMIN, 'System Administrator'),
+        (HEAD_TEACHER, 'Head Teacher'),
+        (TEACHER, 'Teacher'),
+        (ACCOUNTANT, 'Accountant'),
+        (REGISTRAR, 'Registrar'),
+        (PARENT, 'Parent / Guardian'),
+    ]
+
+
+ROLE_PERMISSIONS = {
+    RoleCode.ADMIN: ['*'],
+    RoleCode.HEAD_TEACHER: [
+        'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students'
+    ],
+    RoleCode.TEACHER: [
+        'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles'
+    ],
+    RoleCode.ACCOUNTANT: [
+        'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'
+    ],
+    RoleCode.REGISTRAR: [
+        'view_dashboard', 'view_academics', 'manage_students', 'view_students', 'manage_guardians', 'view_guardians', 'manage_enrollments'
+    ],
+    RoleCode.PARENT: [
+        'view_dashboard', 'view_child_records', 'view_child_attendance', 'pay_fees'
+    ],
+}
+
+
+def user_has_any_role(user, allowed_roles):
+    """Check if the user possesses ANY of the given role codes."""
+    if not user or not user.is_authenticated or not user.is_active:
+        return False
+    
+    if isinstance(allowed_roles, str):
+        allowed_roles = [r.strip() for r in allowed_roles.split(',') if r.strip()]
+        
+    user_roles = set(user.roles.values_list('code', flat=True))
+    
+    # Superuser has all permissions/roles
+    if user.is_superuser or RoleCode.ADMIN in user_roles:
+        return True
+        
+    return bool(user_roles.intersection(allowed_roles))
+
+
+def user_has_permission(user, permission_name):
+    """Check if any of the user's active roles grant the specified permission."""
+    if not user or not user.is_authenticated or not user.is_active:
+        return False
+        
+    if user.is_superuser:
+        return True
+
+    user_roles = user.roles.values_list('code', flat=True)
+    for role_code in user_roles:
+        perms = ROLE_PERMISSIONS.get(role_code, [])
+        if '*' in perms or permission_name in perms:
+            return True
+
+    return False

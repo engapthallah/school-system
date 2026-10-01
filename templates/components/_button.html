@@ -1,0 +1,13 @@
+{% comment %}
+  Usage: {% include 'components/_button.html' with label="Save" variant="primary" type="submit" %}
+{% endcomment %}
+<button type="{{ type|default:'button' }}" 
+        class="{% if variant == 'secondary' %}btn-secondary{% elif variant == 'danger' %}btn-danger{% else %}btn-primary{% endif %} {{ extra_classes }}"
+        {% if hx_get %}hx-get="{{ hx_get }}"{% endif %}
+        {% if hx_target %}hx-target="{{ hx_target }}"{% endif %}
+        {% if hx_swap %}hx-swap="{{ hx_swap }}"{% endif %}>
+    {% if icon %}
+        <span class="w-4 h-4">{{ icon|safe }}</span>
+    {% endif %}
+    <span>{{ label }}</span>
+</button>

@@ -1,0 +1,188 @@
+{% extends 'base.html' %}
+{% load permissions %}
+
+{% block title %}Academic Setup - School Management System{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    
+    <!-- Hub Header -->
+    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-100">Academic Setup Hub</h1>
+            <p class="text-sm text-slate-400 mt-1">Configure academic years, terms, grade levels, sections, and subjects.</p>
+        </div>
+        
+        <div class="flex items-center gap-2">
+            <span class="badge-indigo">Structure Management</span>
+        </div>
+    </div>
+
+    <!-- Active Academic Year Summary Banner -->
+    <div class="glass-card p-6 border border-slate-700/80">
+        <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+                <span class="text-xs font-bold uppercase tracking-wider text-indigo-400">Current Academic Session</span>
+                {% if summary.current_year %}
+                    <h2 class="text-xl font-bold text-slate-100 mt-1">{{ summary.current_year.name }}</h2>
+                    <p class="text-xs text-slate-400 font-mono mt-0.5">
+                        {{ summary.current_year.start_date|date:"M d, Y" }} — {{ summary.current_year.end_date|date:"M d, Y" }}
+                    </p>
+                {% else %}
+                    <h2 class="text-xl font-bold text-amber-400 mt-1">No Active Current Year</h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Select an academic year below and set it as active.</p>
+                {% endif %}
+            </div>
+
+            {% if user|has_role:"ADMIN,HEAD_TEACHER" %}
+            <div class="flex items-center gap-3">
+                <form method="post" action="{% url 'academics:copy_sections' %}" class="flex items-center gap-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="preview" value="false">
+                    <select name="source_year_id" class="input-field text-xs py-1.5 w-36" required>
+                        <option value="">Source Year...</option>
+                        {% for yr in years %}
+                        <option value="{{ yr.id }}">{{ yr.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select name="target_year_id" class="input-field text-xs py-1.5 w-36" required>
+                        <option value="">Target Year...</option>
+                        {% for yr in years %}
+                        <option value="{{ yr.id }}">{{ yr.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn-secondary text-xs py-1.5">
+                        Copy Sections
+                    </button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Structure Summary Metric Cards (Structure Counts Only) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        
+        <div class="glass-card p-4 border border-slate-700">
+            <div class="text-xs text-slate-400 font-semibold uppercase">Academic Years</div>
+            <div class="text-2xl font-bold text-slate-100 mt-1">{{ summary.total_years }}</div>
+        </div>
+
+        <div class="glass-card p-4 border border-slate-700">
+            <div class="text-xs text-slate-400 font-semibold uppercase">Active Terms</div>
+            <div class="text-2xl font-bold text-slate-100 mt-1">{{ summary.total_terms }}</div>
+        </div>
+
+        <div class="glass-card p-4 border border-slate-700">
+            <div class="text-xs text-slate-400 font-semibold uppercase">Grade Levels</div>
+            <div class="text-2xl font-bold text-indigo-400 mt-1">{{ summary.total_grade_levels }}</div>
+        </div>
+
+        <div class="glass-card p-4 border border-slate-700">
+            <div class="text-xs text-slate-400 font-semibold uppercase">Active Sections</div>
+            <div class="text-2xl font-bold text-slate-100 mt-1">{{ summary.total_sections }}</div>
+        </div>
+
+        <div class="glass-card p-4 border border-slate-700">
+            <div class="text-xs text-slate-400 font-semibold uppercase">Taught Subjects</div>
+            <div class="text-2xl font-bold text-slate-100 mt-1">{{ summary.total_subjects }}</div>
+        </div>
+
+    </div>
+
+    <!-- Academic Years & Grade Levels Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        
+        <!-- Academic Years Table -->
+        <div class="glass-card p-6 border border-slate-700">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold text-slate-100">Academic Years</h3>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-slate-700">
+                <table class="w-full text-left text-sm text-slate-300">
+                    <thead class="bg-slate-950/80 text-xs uppercase text-slate-400 border-b border-slate-700">
+                        <tr>
+                            <th class="px-4 py-2.5">Name</th>
+                            <th class="px-4 py-2.5">Dates</th>
+                            <th class="px-4 py-2.5 text-right">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800">
+                        {% for yr in years %}
+                        <tr class="hover:bg-slate-800/40 transition">
+                            <td class="px-4 py-3 font-semibold text-slate-200">{{ yr.name }}</td>
+                            <td class="px-4 py-3 text-xs font-mono text-slate-400">{{ yr.start_date }} — {{ yr.end_date }}</td>
+                            <td class="px-4 py-3 text-right">
+                                {% if yr.is_current %}
+                                    <span class="badge-emerald">Active Current</span>
+                                {% else %}
+                                    {% if user|has_role:"ADMIN,HEAD_TEACHER" %}
+                                    <form method="post" action="{% url 'academics:set_current_year' yr.id %}" class="inline">
+                                        {% csrf_token %}
+                                        <button type="submit" class="text-xs text-indigo-400 hover:text-indigo-300 underline font-medium">
+                                            Make Current
+                                        </button>
+                                    </form>
+                                    {% else %}
+                                    <span class="text-xs text-slate-500">Inactive</span>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="3" class="text-center py-6 text-slate-500 text-xs">No academic years configured.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Grade Levels Table -->
+        <div class="glass-card p-6 border border-slate-700">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold text-slate-100">Configured Grade Levels</h3>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-slate-700">
+                <table class="w-full text-left text-sm text-slate-300">
+                    <thead class="bg-slate-950/80 text-xs uppercase text-slate-400 border-b border-slate-700">
+                        <tr>
+                            <th class="px-3 py-2.5">Order</th>
+                            <th class="px-3 py-2.5">Code</th>
+                            <th class="px-3 py-2.5">Name</th>
+                            <th class="px-3 py-2.5">Final Level</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800">
+                        {% for gl in grade_levels %}
+                        <tr class="hover:bg-slate-800/40 transition">
+                            <td class="px-3 py-2.5 font-mono text-xs text-slate-400">#{{ gl.order }}</td>
+                            <td class="px-3 py-2.5 font-bold text-indigo-400 text-xs">{{ gl.short_code }}</td>
+                            <td class="px-3 py-2.5 font-medium text-slate-200">{{ gl.name }}</td>
+                            <td class="px-3 py-2.5">
+                                {% if gl.is_final_level %}
+                                    <span class="badge-amber">Graduating</span>
+                                {% else %}
+                                    <span class="text-xs text-slate-500">Standard</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center py-6 text-slate-500 text-xs">
+                                No grade levels found. Run <code class="text-indigo-400">python manage.py setup_initial_structure</code> to seed.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </div>
+
+</div>
+{% endblock %}

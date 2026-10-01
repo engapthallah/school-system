@@ -1,0 +1,6 @@
+{% comment %}
+  Usage: {% include 'components/_badge.html' with label="Active" variant="emerald" %}
+{% endcomment %}
+<span class="{% if variant == 'emerald' %}badge-emerald{% elif variant == 'amber' %}badge-amber{% elif variant == 'rose' %}badge-rose{% else %}badge-indigo{% endif %}">
+    {{ label }}
+</span>

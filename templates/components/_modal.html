@@ -1,0 +1,25 @@
+<div x-data="{ open: false }" 
+     x-show="open" 
+     @open-modal.window="if ($event.detail.id === '{{ id }}') open = true"
+     @close-modal.window="if ($event.detail.id === '{{ id }}') open = false"
+     class="fixed inset-0 z-50 overflow-y-auto"
+     style="display: none;">
+    
+    <!-- Modal Backdrop -->
+    <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity" @click="open = false"></div>
+
+    <!-- Modal Content Box -->
+    <div class="flex min-h-full items-center justify-center p-4">
+        <div class="relative w-full max-w-lg glass-card border border-slate-700 p-6 overflow-hidden transform transition-all shadow-2xl">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-700/60 mb-4">
+                <h3 class="text-lg font-semibold text-slate-100">{{ title }}</h3>
+                <button @click="open = false" class="text-slate-400 hover:text-slate-200">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <div>
+                {% block modal_body %}{% endblock %}
+            </div>
+        </div>
+    </div>
+</div>

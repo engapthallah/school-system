@@ -1,0 +1,167 @@
+{% extends 'base.html' %}
+{% load permissions %}
+
+{% block title %}Dashboard - School Management System{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    
+    <!-- Hero Welcome Card -->
+    <div class="glass-card p-6 md:p-8 border border-slate-700/80 shadow-2xl relative overflow-hidden">
+        <div class="absolute -right-10 -bottom-10 w-60 h-60 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none"></div>
+        
+        <div class="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2 mb-2">
+                    <span class="text-xs font-bold uppercase tracking-widest text-indigo-400">Phase 0 System Active</span>
+                    <span class="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                </div>
+                <h1 class="text-2xl md:text-3xl font-extrabold text-slate-100 tracking-tight">
+                    Welcome back, {{ user.first_name }}!
+                </h1>
+                <p class="text-sm text-slate-300 mt-1 max-w-2xl">
+                    Al-Hikmah Primary School Management Portal. Scale optimized for 1,000–3,000 students.
+                </p>
+            </div>
+            
+            <div class="flex flex-wrap gap-2">
+                {% for role in user_roles %}
+                <span class="badge-indigo text-xs px-3 py-1 font-bold">{{ role.name }}</span>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick System Metrics Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        
+        <div class="glass-card p-5 border border-slate-700/70">
+            <div class="flex items-center justify-between text-slate-400 mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider">Total Enrollment</span>
+                <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+            </div>
+            <div class="text-2xl font-extrabold text-slate-100">2,450</div>
+            <p class="text-xs text-emerald-400 mt-1">Capacity: 3,000 Students</p>
+        </div>
+
+        <div class="glass-card p-5 border border-slate-700/70">
+            <div class="flex items-center justify-between text-slate-400 mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider">Teaching Staff</span>
+                <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+            </div>
+            <div class="text-2xl font-extrabold text-slate-100">84</div>
+            <p class="text-xs text-slate-400 mt-1">Active Faculty Members</p>
+        </div>
+
+        <div class="glass-card p-5 border border-slate-700/70">
+            <div class="flex items-center justify-between text-slate-400 mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider">Attendance Rate</span>
+                <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            </div>
+            <div class="text-2xl font-extrabold text-slate-100">96.2%</div>
+            <p class="text-xs text-emerald-400 mt-1">+1.4% from last week</p>
+        </div>
+
+        <div class="glass-card p-5 border border-slate-700/70">
+            <div class="flex items-center justify-between text-slate-400 mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider">System Security</span>
+                <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+            </div>
+            <div class="text-2xl font-extrabold text-slate-100">Axes Protected</div>
+            <p class="text-xs text-slate-400 mt-1">Audit Events Active</p>
+        </div>
+
+    </div>
+
+    <!-- Role-Specific Views & Demo Sections -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        
+        <!-- Left Panel: Role Overview -->
+        <div class="glass-card p-6 border border-slate-700 space-y-4">
+            <h2 class="text-lg font-bold text-slate-100 flex items-center gap-2">
+                <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 012-2h2a2 2 0 012 2v1m-6 0h6"></path></svg>
+                Active Role Capabilities
+            </h2>
+
+            <div class="space-y-3">
+                {% if user|has_role:"ADMIN" %}
+                <div class="p-3.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30">
+                    <p class="font-semibold text-indigo-300 text-sm">System Administrator</p>
+                    <p class="text-xs text-slate-300 mt-0.5">Full access to manage user accounts, assign roles, inspect system audit logs, and configure school parameters.</p>
+                </div>
+                {% endif %}
+
+                {% if user|has_role:"HEAD_TEACHER" %}
+                <div class="p-3.5 rounded-lg bg-slate-800 border border-slate-700">
+                    <p class="font-semibold text-indigo-300 text-sm">Head Teacher</p>
+                    <p class="text-xs text-slate-300 mt-0.5">Academic administration, curriculum tracking, staff performance reviews, and official school reports.</p>
+                </div>
+                {% endif %}
+
+                {% if user|has_role:"TEACHER" %}
+                <div class="p-3.5 rounded-lg bg-slate-800 border border-slate-700">
+                    <p class="font-semibold text-emerald-300 text-sm">Teacher</p>
+                    <p class="text-xs text-slate-300 mt-0.5">View class rosters, record student attendance, enter term grades, and communicate with parents.</p>
+                </div>
+                {% endif %}
+
+                {% if user|has_role:"ACCOUNTANT" %}
+                <div class="p-3.5 rounded-lg bg-slate-800 border border-slate-700">
+                    <p class="font-semibold text-amber-300 text-sm">Accountant</p>
+                    <p class="text-xs text-slate-300 mt-0.5">School fee collections, tuition balance management, generating payment receipts, and financial audit reports.</p>
+                </div>
+                {% endif %}
+
+                {% if user|has_role:"REGISTRAR" %}
+                <div class="p-3.5 rounded-lg bg-slate-800 border border-slate-700">
+                    <p class="font-semibold text-indigo-300 text-sm">Registrar</p>
+                    <p class="text-xs text-slate-300 mt-0.5">Student enrollments, guardian assignments, maintaining permanent student records, and class assignments.</p>
+                </div>
+                {% endif %}
+
+                {% if user|has_role:"PARENT" %}
+                <div class="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+                    <p class="font-semibold text-emerald-300 text-sm">Parent / Guardian</p>
+                    <p class="text-xs text-slate-300 mt-0.5">View your children's academic reports, daily attendance status, and pay school fees securely.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Right Panel: System Activity Audit Trail -->
+        <div class="glass-card p-6 border border-slate-700">
+            <h2 class="text-lg font-bold text-slate-100 mb-4 flex items-center justify-between">
+                <span>Recent Security Events</span>
+                <span class="badge-indigo text-xs">AuthEvent</span>
+            </h2>
+
+            <div class="space-y-3">
+                {% for event in recent_auth_events %}
+                <div class="p-3 rounded-lg bg-slate-950/60 border border-slate-800 flex items-center justify-between">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            {% if event.event_type == 'LOGIN_SUCCESS' %}
+                                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                            {% elif event.event_type == 'LOGIN_FAILURE' %}
+                                <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+                            {% else %}
+                                <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+                            {% endif %}
+                            <span class="text-xs font-bold text-slate-200">{{ event.event_type }}</span>
+                        </div>
+                        <p class="text-xs text-slate-400 mt-1">IP: {{ event.ip_address|default:"127.0.0.1" }}</p>
+                    </div>
+                    <span class="text-[11px] font-mono text-slate-500">{{ event.timestamp|date:"H:i:s" }}</span>
+                </div>
+                {% empty %}
+                <div class="text-center py-8 text-slate-500 text-sm">
+                    No recent auth events recorded.
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+    </div>
+
+</div>
+{% endblock %}
