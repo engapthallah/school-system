@@ -203,3 +203,119 @@ def test_academics_permission_matrix(client, admin_user, teacher_user, parent_us
     # Assert PERMISSION_DENIED recorded in AuthEvent
     event = AuthEvent.objects.filter(user=parent_user, event_type=AuthEvent.EVENT_PERMISSION_DENIED).first()
     assert event is not None
+
+
+def test_db_exclusion_overlapping_academic_years_rejected(db):
+    """Test that overlapping AcademicYears are rejected at the DB level via ExclusionConstraint."""
+    from django.db import IntegrityError
+    AcademicYear.objects.create(
+        name="2026-2027", start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2027, 6, 30)
+    )
+    with pytest.raises(IntegrityError):
+        AcademicYear.objects.create(
+            name="Overlapping Year", start_date=datetime.date(2027, 1, 1), end_date=datetime.date(2027, 12, 31)
+        )
+
+
+def test_db_exclusion_non_overlapping_and_adjacent_academic_years_accepted(db):
+    """Test that non-overlapping and adjacent AcademicYears are accepted."""
+    y1 = AcademicYear.objects.create(
+        name="2026-2027", start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2027, 6, 30)
+    )
+    # Adjacent year starting after y1 ends
+    y2 = AcademicYear.objects.create(
+        name="2027-2028", start_date=datetime.date(2027, 7, 1), end_date=datetime.date(2028, 6, 30)
+    )
+    assert y1.id is not None
+    assert y2.id is not None
+
+
+def test_db_exclusion_overlapping_terms_same_year_rejected(db):
+    """Test that overlapping Terms within the SAME AcademicYear are rejected at DB level."""
+    from django.db import IntegrityError
+    year = AcademicYear.objects.create(
+        name="2026-2027", start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2027, 6, 30)
+    )
+    Term.objects.create(
+        academic_year=year, name="Term 1", order=1, start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2026, 12, 20)
+    )
+    with pytest.raises(IntegrityError):
+        Term.objects.create(
+            academic_year=year, name="Term 2 Overlapping", order=2, start_date=datetime.date(2026, 12, 1), end_date=datetime.date(2027, 3, 20)
+        )
+
+
+def test_db_exclusion_terms_different_years_can_share_dates(db):
+    """Test that Terms in DIFFERENT AcademicYears may share identical date ranges."""
+    y1 = AcademicYear.objects.create(
+        name="2026-2027", start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2027, 6, 30)
+    )
+    y2 = AcademicYear.objects.create(
+        name="2027-2028", start_date=datetime.date(2027, 9, 1), end_date=datetime.date(2028, 6, 30)
+    )
+    t1 = Term.objects.create(
+        academic_year=y1, name="Fall Term", order=1, start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2026, 12, 20)
+    )
+    t2 = Term.objects.create(
+        academic_year=y2, name="Fall Term", order=1, start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2026, 12, 20)
+    )
+    assert t1.id is not None
+    assert t2.id is not None
+
+
+def test_academics_crud_views_and_permissions(client, admin_user, parent_user):
+    """Test CRUD views for all academic structure entities with permission checks."""
+    client.force_login(admin_user)
+
+    # 1. AcademicYear CRUD
+    res_year_create = client.post(reverse('academics:create_academic_year'), {
+        'name': '2026-2027 Year', 'start_date': '2026-09-01', 'end_date': '2027-06-30'
+    })
+    assert res_year_create.status_code == 302
+    year = AcademicYear.objects.get(name='2026-2027 Year')
+
+    res_year_edit = client.post(reverse('academics:edit_academic_year', kwargs={'pk': year.id}), {
+        'name': '2026-2027 Updated', 'start_date': '2026-09-01', 'end_date': '2027-06-30'
+    })
+    assert res_year_edit.status_code == 302
+    year.refresh_from_db()
+    assert year.name == '2026-2027 Updated'
+
+    # 2. Term CRUD
+    res_term_create = client.post(reverse('academics:create_term'), {
+        'academic_year': year.id, 'name': 'Term 1', 'order': 1, 'start_date': '2026-09-01', 'end_date': '2026-12-20'
+    })
+    assert res_term_create.status_code == 302
+    term = Term.objects.get(name='Term 1')
+
+    res_term_archive = client.post(reverse('academics:archive_term', kwargs={'pk': term.id}))
+    assert res_term_archive.status_code == 302
+    term.refresh_from_db()
+    assert term.is_active is False
+
+    # 3. GradeLevel CRUD
+    res_grade_create = client.post(reverse('academics:create_grade_level'), {
+        'name': 'Grade 1', 'short_code': 'G1', 'order': 4, 'is_active': True
+    })
+    assert res_grade_create.status_code == 302
+    grade = GradeLevel.objects.get(short_code='G1')
+
+    # 4. Section CRUD
+    res_sec_create = client.post(reverse('academics:create_section'), {
+        'grade_level': grade.id, 'academic_year': year.id, 'name': 'A', 'capacity': 35, 'is_active': True
+    })
+    assert res_sec_create.status_code == 302
+    sec = Section.objects.get(name='A', grade_level=grade)
+
+    # 5. Subject CRUD
+    res_subj_create = client.post(reverse('academics:create_subject'), {
+        'name': 'Mathematics', 'code': 'MATH', 'is_active': True
+    })
+    assert res_subj_create.status_code == 302
+    subj = Subject.objects.get(code='MATH')
+
+    res_subj_archive = client.post(reverse('academics:archive_subject', kwargs={'pk': subj.id}))
+    assert res_subj_archive.status_code == 302
+    subj.refresh_from_db()
+    assert subj.is_active is False
+

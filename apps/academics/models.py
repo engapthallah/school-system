@@ -27,6 +27,7 @@ class AcademicYear(BaseModel):
     start_date = models.DateField()
     end_date = models.DateField()
     is_current = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
 
     history = HistoricalRecords()
 
@@ -62,6 +63,7 @@ class Term(BaseModel):
     order = models.PositiveIntegerField(help_text="Sequence order of term within the year")
     start_date = models.DateField()
     end_date = models.DateField()
+    is_active = models.BooleanField(default=True)
 
     history = HistoricalRecords()
 

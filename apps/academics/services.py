@@ -73,10 +73,20 @@ def copy_sections_from_previous_year(source_year_id, target_year_id, preview_onl
 @transaction.atomic
 def archive_section(section, actor=None):
     """Archives a section if no registered blockers exist."""
-    can_archive, reason = can_archive_entity('section', section)
-    if not can_archive:
-        raise ValidationError(f"Cannot archive section: {reason}")
+    return archive_academic_entity('section', section, actor=actor)
 
-    section.is_active = False
-    section.save()
-    return section
+
+@transaction.atomic
+def archive_academic_entity(entity_type, entity_obj, actor=None):
+    """Archives an academic entity (academic_year, term, grade_level, section, subject) respecting archive-blocker registry."""
+    if entity_type == 'academic_year' and getattr(entity_obj, 'is_current', False):
+        raise ValidationError("Cannot archive the currently active Academic Year.")
+
+    can_archive, reason = can_archive_entity(entity_type, entity_obj)
+    if not can_archive:
+        raise ValidationError(f"Cannot archive {entity_type}: {reason}")
+
+    entity_obj.is_active = False
+    entity_obj.save()
+    return entity_obj
+
