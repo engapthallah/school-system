@@ -1,7 +1,7 @@
 import operator
 from functools import reduce
 from django.db.models import Q
-from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.accounts.permissions import RoleCode, user_has_any_role, get_user_role_codes
 from apps.students.models import Student, Guardian, StudentDocument
 
 
@@ -11,7 +11,7 @@ def students_visible_to(user):
         return Student.objects.none()
 
     q_list = []
-    user_roles = set(user.roles.values_list('code', flat=True)) if hasattr(user, 'roles') else set()
+    user_roles = get_user_role_codes(user)
     
     if user.is_superuser or RoleCode.ADMIN in user_roles or RoleCode.HEAD_TEACHER in user_roles:
         q_list.append(Q(is_archived=False))
@@ -41,7 +41,7 @@ def guardians_visible_to(user):
         return Guardian.objects.none()
 
     q_list = []
-    user_roles = set(user.roles.values_list('code', flat=True)) if hasattr(user, 'roles') else set()
+    user_roles = get_user_role_codes(user)
 
     if user.is_superuser or RoleCode.ADMIN in user_roles or RoleCode.HEAD_TEACHER in user_roles or RoleCode.REGISTRAR in user_roles or RoleCode.ACCOUNTANT in user_roles:
         q_list.append(Q(id__isnull=False))
@@ -54,6 +54,7 @@ def guardians_visible_to(user):
 
     combined_q = reduce(operator.or_, q_list)
     return Guardian.objects.filter(combined_q).distinct()
+
 
 
 def get_student_field_allowlist(user):
@@ -174,14 +175,15 @@ def get_directory_students_queryset(user, search_query='', grade_id=None, sectio
 
 def get_student_change_history(student, user):
     """Returns change history records for a student with sensitive fields masked for unauthorized roles."""
-    user_roles = set(user.roles.values_list('code', flat=True)) if hasattr(user, 'roles') else set()
+    user_roles = get_user_role_codes(user)
     can_view_history = user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR])
     
     if not can_view_history:
         return []
 
-    history_records = student.history.all().order_by('-history_date')
+    history_records = student.history.select_related('history_user').all().order_by('-history_date')[:50]
     masked_history = []
+
     
     student_allowlist = get_student_field_allowlist(user)
     guardian_allowlist = get_guardian_field_allowlist(user)

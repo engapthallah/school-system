@@ -148,6 +148,9 @@ MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_MEDIA_ROOT = config('PRIVATE_MEDIA_ROOT', default=str(BASE_DIR / 'private_media'))
 MAX_UPLOAD_SIZE_BYTES = config('MAX_UPLOAD_SIZE_BYTES', default=5 * 1024 * 1024, cast=int)  # 5 MB
 MAX_STUDENT_DOCUMENTS = config('MAX_STUDENT_DOCUMENTS', default=20, cast=int)
+MAX_IMAGE_PIXELS = config('MAX_IMAGE_PIXELS', default=60_000_000, cast=int)  # 60 MP
+SCHOOL_NAME = config('SCHOOL_NAME', default='School Management System')
+
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

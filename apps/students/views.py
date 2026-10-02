@@ -251,8 +251,21 @@ class ServeStudentDocumentView(LoginRequiredMixin, View):
             return HttpResponseForbidden("Permission denied.")
 
         storage = PrivateFileSystemStorage()
+        import os
+        full_path = os.path.abspath(storage.path(doc.file_path))
+        root_path = os.path.abspath(storage.location)
+        if not full_path.startswith(root_path) or ".." in doc.file_path:
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'path_traversal_prohibited', 'file_path': doc.file_path}
+            )
+            return HttpResponseForbidden("Path traversal attempt prohibited.")
+
         if not storage.exists(doc.file_path):
             raise Http404("Document file not found in storage.")
+
 
         file_obj = storage.open(doc.file_path, 'rb')
         response = FileResponse(file_obj, content_type=doc.detected_content_type or 'application/octet-stream')

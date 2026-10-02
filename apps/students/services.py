@@ -531,17 +531,22 @@ def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
     # 3. Image validation & EXIF stripping for photos / decompression bomb protection
     if detected_mime in ['image/jpeg', 'image/png']:
         try:
-            Image.MAX_IMAGE_PIXELS = 10_000_000  # Decompression bomb guard
+            max_pixels = getattr(settings, 'MAX_IMAGE_PIXELS', 60_000_000)
+            Image.MAX_IMAGE_PIXELS = max_pixels  # Decompression bomb guard (60 MP default)
             img = Image.open(io.BytesIO(content))
             img.verify()
         except Exception as e:
-            raise ValidationError(f"Invalid or corrupted image file: {str(e)}")
+            raise ValidationError(f"Invalid or corrupted image file (exceeds max pixels or format error): {str(e)}")
 
         if category == 'PHOTO':
             try:
                 img_reopen = Image.open(io.BytesIO(content))
                 img_reopen = ImageOps.exif_transpose(img_reopen)
                 
+                # Downscale photo to at most 1024 px on longest side
+                if max(img_reopen.width, img_reopen.height) > 1024:
+                    img_reopen.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+
                 output = io.BytesIO()
                 fmt = 'PNG' if detected_mime == 'image/png' else 'JPEG'
                 if fmt == 'JPEG' and img_reopen.mode in ('RGBA', 'P'):
@@ -566,6 +571,14 @@ def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
     storage = PrivateFileSystemStorage()
     uuid_filename = f"{uuid.uuid4().hex}{ext}"
     saved_rel_path = storage.save(uuid_filename, ContentFile(content))
+
+    # Safe join verification: ensure path stays strictly inside root location
+    full_path = os.path.abspath(storage.path(saved_rel_path))
+    root_path = os.path.abspath(storage.location)
+    if not full_path.startswith(root_path):
+        storage.delete(saved_rel_path)
+        raise ValidationError("Path traversal attempt detected in storage path.")
+
     sha256_hash = hashlib.sha256(content).hexdigest()
 
     return {
@@ -575,6 +588,7 @@ def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
         'sha256': sha256_hash,
         'detected_content_type': detected_mime
     }
+
 
 
 @transaction.atomic

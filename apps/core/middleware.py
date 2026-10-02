@@ -23,7 +23,10 @@ class SessionTimeoutMiddleware:
                 messages.warning(request, "Your session has expired due to inactivity. Please log in again.")
                 return redirect('accounts:login')
 
-            request.session['last_activity'] = now
+            # Throttle session update so it writes to database at most once per 60 seconds
+            if not last_activity or (now - last_activity >= 60):
+                request.session['last_activity'] = now
+
 
         response = self.get_response(request)
         return response

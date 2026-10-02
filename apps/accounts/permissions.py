@@ -36,6 +36,15 @@ ROLE_PERMISSIONS = {
 }
 
 
+def get_user_role_codes(user):
+    """Retrieve and cache role codes set on the user instance to prevent redundant database queries within a request."""
+    if not user or not user.is_authenticated:
+        return set()
+    if not hasattr(user, '_cached_role_codes'):
+        user._cached_role_codes = set(user.roles.values_list('code', flat=True))
+    return user._cached_role_codes
+
+
 def user_has_any_role(user, allowed_roles):
     """Check if the user possesses ANY of the given role codes."""
     if not user or not user.is_authenticated or not user.is_active:
@@ -44,7 +53,7 @@ def user_has_any_role(user, allowed_roles):
     if isinstance(allowed_roles, str):
         allowed_roles = [r.strip() for r in allowed_roles.split(',') if r.strip()]
         
-    user_roles = set(user.roles.values_list('code', flat=True))
+    user_roles = get_user_role_codes(user)
     
     # Superuser has all permissions/roles
     if user.is_superuser or RoleCode.ADMIN in user_roles:
@@ -61,10 +70,11 @@ def user_has_permission(user, permission_name):
     if user.is_superuser:
         return True
 
-    user_roles = user.roles.values_list('code', flat=True)
+    user_roles = get_user_role_codes(user)
     for role_code in user_roles:
         perms = ROLE_PERMISSIONS.get(role_code, [])
         if '*' in perms or permission_name in perms:
             return True
 
     return False
+

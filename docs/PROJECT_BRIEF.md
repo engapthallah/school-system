@@ -1,9 +1,9 @@
-# PROJECT BRIEF: Al-Hikmah Primary School Management System
+# PROJECT BRIEF: School Management System
 
-- **Project Name**: Al-Hikmah Primary School Management System
-- **Document Version**: 1.2
+- **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
+- **Document Version**: 1.3
 - **Last Updated**: 2026-10-02
-- **Current Phase**: Phase 0 (Foundation - In Progress)
+- **Current Phase**: Phase 0 Done, Phase 1 In Progress (Stages 1–4 Completed)
 
 ---
 
@@ -81,10 +81,11 @@ This document is the persistent memory and single source of truth for the projec
 - **Brute-Force Protection**: Enforced via `django-axes` (5 failed login attempt limit, 15-minute cooldown period).
 - **Data Change Auditing**: Integrated `django-simple-history` on core models to record historical changes and acting users.
 - **Security Event Audit (`AuthEvent`)**: Dedicated model capturing `LOGIN_SUCCESS`, `LOGIN_FAILURE`, `LOGOUT`, `PASSWORD_CHANGE`, and `PERMISSION_DENIED` events with user ID, IP address, user agent, and timestamp.
+- **Database Append-Only Audit Triggers**: PostgreSQL `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent` preventing row mutation or deletion.
 - **Environment Safeguards**: Management command `seed_data` raises `CommandError` if executed when `settings.DEBUG` is `False` or production settings are active.
 - **Fail-Fast Production Settings**: `config/settings/prod.py` immediately halts server startup if `SECRET_KEY` or `ALLOWED_HOSTS` are missing or default.
 - **Network Isolation**: PostgreSQL and Redis container ports are unexposed to host networks and accessible only within the internal Docker Compose network.
-- **Session Security**: Inactivity session timeout after 30 minutes; standard security headers (`X-Frame-Options`, `X-Content-Type-Options`, `CSRF`).
+- **Session Security**: Inactivity session timeout after 30 minutes with session update write throttling (max 1 write per minute); standard security headers (`X-Frame-Options`, `X-Content-Type-Options`, `CSRF`).
 
 ---
 
@@ -92,9 +93,9 @@ This document is the persistent memory and single source of truth for the projec
 
 | Module | Summary | Target Phase | Status |
 | :--- | :--- | :--- | :--- |
-| **1. Core** | Base models, modular settings, custom User model, multi-role RBAC, security audit logging, HTMX layout system. | Phase 0 | **In Progress** |
-| **2. Academic Structure** | Academic years, terms, grades/classes, sections, and subjects setup. | Phase 1 | Not Started |
-| **3. Students** | Student admissions, profiles, guardian linkages, documents, and yearly promotion workflow. | Phase 1 | Not Started |
+| **1. Core** | Base models, modular settings, custom User model, multi-role RBAC, security audit logging, HTMX layout system. | Phase 0 | **Done** |
+| **2. Academic Structure** | Academic years, terms, grades/classes, sections, and subjects setup. | Phase 1 | **Stages 1–2 Done** |
+| **3. Students** | Student admissions, profiles, guardian linkages, documents, and yearly promotion workflow. | Phase 1 | **Stages 3–4 Done (Stage 5 In Progress)** |
 | **4. Staff** | Staff directories, teacher profiles, and class/subject teacher assignments. | Phase 2 | Not Started |
 | **5. Timetable & Attendance** | Class timetables, daily attendance recording for students and staff. | Phase 2 | Not Started |
 | **6. Exams & Grades** | Exam schedules, assessment entries, grade calculations, and report card generation. | Phase 3 | Not Started |
@@ -111,8 +112,8 @@ This document is the persistent memory and single source of truth for the projec
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| **Phase 0** | Foundation: Project structure, auth, multi-role RBAC, design system, tests, seed command | **In Progress** |
-| **Phase 1** | Academic structure, Student management, Guardian linkages | Not Started |
+| **Phase 0** | Foundation: Project structure, auth, multi-role RBAC, design system, tests, seed command | **Done** |
+| **Phase 1** | Academic structure, Student management (Stages 1–4 Done, Stage 5 Promotion Engine In Progress), Guardian linkages | **In Progress** |
 | **Phase 2** | Staff management, Timetabling, Daily attendance tracking | Not Started |
 | **Phase 3** | Exams, Grading system, Report cards generation | Not Started |
 | **Phase 4** | Fee management, Financial invoicing, Payments & Receipts | Not Started |
@@ -192,6 +193,10 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-01** | No legacy student data import | New school deployment with zero legacy data; bulk import is out of scope. |
 | **2026-10-02** | System Hardening & PostgreSQL Enforcement | Removed SQLite fallbacks, enforced environment variable startup guards, added session autouse fixture blocking non-PostgreSQL test databases, bound Docker published ports to loopback (127.0.0.1), split AuthEvent from general system AuditEvent (append-only), created formal CapacityOverrideRequest workflow, and validated database draft Admission Wizard persistence. |
 | **2026-10-02** | Private Media Storage & Stage 4 Security | Implemented PrivateFileSystemStorage rooted outside static/media routes throwing NotImplementedError on .url() calls, enforced libmagic content detection, Pillow EXIF/GPS metadata stripping, active-content PDF scanning, per-student document caps, role-based download/upload/archive access control, and orphan file cleanup CLI. |
+| **2026-10-02** | Capacity Override Approval Roles | Section capacity override requests can be requested by Registrar or Admin, but approved/rejected strictly by Admin or Head Teacher only. Requester cannot self-approve. |
+| **2026-10-02** | Applicant Seat Allocation Rule | Applicant students hold no seat in any section; enrollment occurs only upon admission confirmation or override approval. |
+| **2026-10-02** | Student Document & Photo Scoping Rules | Student documents are readable by Admin, Registrar, and Head Teacher, and writable strictly by Admin and Registrar. Student photo access follows `students_visible_to` scoping rules for all user roles. |
+| **2026-10-02** | Configurable School Name Default | System branding defaults to `SCHOOL_NAME` read from environment, defaulting to "School Management System" instead of hardcoded vendor name. |
 
 ---
 
@@ -202,7 +207,7 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-01** | `1.0` | Initial creation of project brief covering system scope, technology stack, security rules, module definitions, phase roadmap, decision log, and open questions. |
 | **2026-10-01** | `1.1` | Resolved class structure (KG1-KG3, Grade 1-8, 35 target capacity) and confirmed no legacy import required. |
 | **2026-10-02** | `1.2` | Completed Part A Hardening (PostgreSQL enforcement, loopback Docker bindings, AuditEvent append-only logging, CapacityOverrideRequest workflow, DB draft admission wizard) and Part B Stage 4 (Private Storage Backend, document/photo validation and security, role-based download/upload/archive views, orphan cleanup tool, test suite). |
-
+| **2026-10-02** | `1.3` | Finalized Stage 4 Closure & Hardening: PostgreSQL append-only triggers on AuditEvent/AuthEvent, phone number E.164 normalization via phonenumbers library with Somali formats, 60 MP image limit & 1024px photo downscaling, private_media git exclusion & safe join path traversal protection, session update throttling, and brief/branding updates. |
 
 ---
 
@@ -215,3 +220,4 @@ At the conclusion of every development phase, the acting AI agent or developer M
 4. Increment the **Document Version** (e.g., bump to `1.1`).
 5. Add a corresponding entry to the **Changelog** table.
 6. **Never delete historical entries**: Correct history only by adding a new log entry.
+
