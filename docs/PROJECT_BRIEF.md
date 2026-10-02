@@ -1,8 +1,8 @@
 # PROJECT BRIEF: Al-Hikmah Primary School Management System
 
 - **Project Name**: Al-Hikmah Primary School Management System
-- **Document Version**: 1.1
-- **Last Updated**: 2026-10-01
+- **Document Version**: 1.2
+- **Last Updated**: 2026-10-02
 - **Current Phase**: Phase 0 (Foundation - In Progress)
 
 ---
@@ -190,6 +190,8 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-01** | No public self-registration | All user accounts must be created by authorized staff to prevent unauthorized access. |
 | **2026-10-01** | Grade levels set to KG1, KG2, KG3, then Grade 1 to Grade 8; 35 student section target | Defined academic grade level sequence. Standard class size is 35 per section; sections count is configurable data. |
 | **2026-10-01** | No legacy student data import | New school deployment with zero legacy data; bulk import is out of scope. |
+| **2026-10-02** | System Hardening & PostgreSQL Enforcement | Removed SQLite fallbacks, enforced environment variable startup guards, added session autouse fixture blocking non-PostgreSQL test databases, bound Docker published ports to loopback (127.0.0.1), split AuthEvent from general system AuditEvent (append-only), created formal CapacityOverrideRequest workflow, and validated database draft Admission Wizard persistence. |
+| **2026-10-02** | Private Media Storage & Stage 4 Security | Implemented PrivateFileSystemStorage rooted outside static/media routes throwing NotImplementedError on .url() calls, enforced libmagic content detection, Pillow EXIF/GPS metadata stripping, active-content PDF scanning, per-student document caps, role-based download/upload/archive access control, and orphan file cleanup CLI. |
 
 ---
 
@@ -199,6 +201,8 @@ This document is the persistent memory and single source of truth for the projec
 | :--- | :--- | :--- |
 | **2026-10-01** | `1.0` | Initial creation of project brief covering system scope, technology stack, security rules, module definitions, phase roadmap, decision log, and open questions. |
 | **2026-10-01** | `1.1` | Resolved class structure (KG1-KG3, Grade 1-8, 35 target capacity) and confirmed no legacy import required. |
+| **2026-10-02** | `1.2` | Completed Part A Hardening (PostgreSQL enforcement, loopback Docker bindings, AuditEvent append-only logging, CapacityOverrideRequest workflow, DB draft admission wizard) and Part B Stage 4 (Private Storage Backend, document/photo validation and security, role-based download/upload/archive views, orphan cleanup tool, test suite). |
+
 
 ---
 
