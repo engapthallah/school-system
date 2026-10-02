@@ -1,7 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse, Http404, HttpResponseForbidden
 from django.views import View
 from django.views.generic import TemplateView
 from django.core.paginator import Paginator
@@ -9,16 +9,24 @@ from django.utils import timezone
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.accounts.services import record_auth_event
+from apps.accounts.models import AuthEvent
 from apps.academics.models import Section, AcademicYear, GradeLevel
-from apps.students.models import Student, Guardian, StudentGuardian, Enrollment, EnrollmentStatus, StudentStatus
+from apps.core.services import record_audit_event
+from apps.core.storage import PrivateFileSystemStorage
+from apps.students.models import Student, Guardian, StudentGuardian, Enrollment, EnrollmentStatus, StudentStatus, StudentDocument
 from apps.students.selectors import (
     students_visible_to, guardians_visible_to, get_student_field_allowlist,
-    get_guardian_field_allowlist, get_directory_students_queryset, get_student_change_history
+    get_guardian_field_allowlist, get_directory_students_queryset, get_student_change_history,
+    can_view_documents
 )
 from apps.students.services import (
     create_parent_account_for_guardian, save_student_applicant,
-    confirm_student_admission, generate_students_csv_export, update_student_status
+    confirm_student_admission, generate_students_csv_export, update_student_status,
+    upload_student_document, replace_student_document, archive_student_document,
+    upload_student_photo, sanitize_filename
 )
+
 
 
 class AdmissionWizardView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
@@ -203,6 +211,12 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         enrollments = student.enrollments.all().select_related('academic_year', 'section__grade_level')
         change_history = get_student_change_history(student, user)
 
+        can_docs = can_view_documents(user, student)
+        can_manage_docs = user_has_any_role(user, [RoleCode.ADMIN, RoleCode.REGISTRAR])
+        all_docs = list(student.documents.select_related('uploaded_by').all()) if can_docs else []
+        active_docs = [d for d in all_docs if not d.is_archived]
+        archived_docs = [d for d in all_docs if d.is_archived]
+
         context['student'] = student
         context['student_guardians'] = student_guardians
         context['enrollments'] = enrollments
@@ -210,7 +224,220 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         context['can_view_change_history'] = len(change_history) > 0
         context['can_view_sensitive_student'] = ('medical_alerts' in student_fields)
         context['can_view_sensitive_guardian'] = ('national_id_number' in guardian_fields)
+        context['can_view_documents'] = can_docs
+        context['can_manage_documents'] = can_manage_docs
+        context['active_documents'] = active_docs
+        context['archived_documents'] = archived_docs
+        context['document_types'] = StudentDocument.DOCUMENT_TYPES
         return context
+
+
+class ServeStudentDocumentView(LoginRequiredMixin, View):
+    """Secured private file download view with exact security headers and access controls."""
+
+    def get(self, request, pk, doc_id, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+        
+        # Verify file belongs to the requested student
+        doc = get_object_or_404(StudentDocument, id=doc_id, student=student)
+
+        if not can_view_documents(request.user, student):
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'download_document_denied', 'student_id': str(pk), 'document_id': str(doc_id)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        storage = PrivateFileSystemStorage()
+        if not storage.exists(doc.file_path):
+            raise Http404("Document file not found in storage.")
+
+        file_obj = storage.open(doc.file_path, 'rb')
+        response = FileResponse(file_obj, content_type=doc.detected_content_type or 'application/octet-stream')
+
+        clean_filename = sanitize_filename(doc.original_filename)
+        response['Content-Disposition'] = f'attachment; filename="{clean_filename}"'
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Content-Security-Policy'] = "sandbox"
+        response['Cache-Control'] = 'private, no-store'
+
+        record_audit_event(
+            request=request,
+            event_type='DOCUMENT_DOWNLOADED',
+            actor=request.user,
+            object_type='StudentDocument',
+            object_id=doc.id,
+            metadata={'student_id': str(student.id), 'original_filename': doc.original_filename}
+        )
+
+        return response
+
+
+class ServeStudentPhotoView(LoginRequiredMixin, View):
+    """Secured photo serving view following row-level visibility rules."""
+
+    def get(self, request, pk, *args, **kwargs):
+        visible_students = students_visible_to(request.user)
+        if not visible_students.filter(id=pk).exists():
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'view_photo_denied', 'student_id': str(pk)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        student = get_object_or_404(Student, id=pk)
+        storage = PrivateFileSystemStorage()
+
+        if student.photo and student.photo.name and storage.exists(student.photo.name):
+            file_obj = storage.open(student.photo.name, 'rb')
+            import magic
+            content = file_obj.read()
+            file_obj.seek(0)
+            try:
+                mime = magic.from_buffer(content[:4096], mime=True)
+            except Exception:
+                mime = 'image/jpeg'
+
+            response = FileResponse(file_obj, content_type=mime)
+            response['X-Content-Type-Options'] = 'nosniff'
+            response['Cache-Control'] = 'private'
+
+            record_audit_event(
+                request=request,
+                event_type='PHOTO_VIEWED',
+                actor=request.user,
+                object_type='Student',
+                object_id=student.id,
+                metadata={'student_id': str(student.id)}
+            )
+            return response
+
+        # Fallback neutral SVG avatar placeholder
+        svg_avatar = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#9CA3AF" class="w-full h-full"><path fill-rule="evenodd" d="M7.5 6a4.5 4.5 0 119 0 4.5 4.5 0 01-9 0zM3.751 20.105a8.25 8.25 0 0116.498 0 .75.75 0 01-.437.695A18.683 18.683 0 0112 22.5c-2.786 0-5.433-.6-7.812-1.7a.75.75 0 01-.437-.695z" clip-rule="evenodd" /></svg>"""
+        response = HttpResponse(svg_avatar, content_type='image/svg+xml')
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Cache-Control'] = 'private'
+        return response
+
+
+class UploadStudentDocumentView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.REGISTRAR]
+
+    def post(self, request, pk, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+        if not user_has_any_role(request.user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'upload_document_denied', 'student_id': str(pk)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        document_type = request.POST.get('document_type', 'OTHER')
+        uploaded_file = request.FILES.get('file')
+
+        try:
+            doc = upload_student_document(
+                student=student,
+                document_type=document_type,
+                uploaded_file=uploaded_file,
+                user=request.user,
+                request=request
+            )
+            messages.success(request, f"Uploaded document '{doc.original_filename}'.")
+        except Exception as e:
+            messages.error(request, f"Upload failed: {str(e)}")
+
+        return redirect('students:profile', pk=student.id)
+
+
+class ReplaceStudentDocumentView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.REGISTRAR]
+
+    def post(self, request, pk, doc_id, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+        doc = get_object_or_404(StudentDocument, id=doc_id, student=student)
+
+        if not user_has_any_role(request.user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'replace_document_denied', 'student_id': str(pk), 'document_id': str(doc_id)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        uploaded_file = request.FILES.get('file')
+
+        try:
+            new_doc = replace_student_document(
+                existing_doc=doc,
+                uploaded_file=uploaded_file,
+                user=request.user,
+                request=request
+            )
+            messages.success(request, f"Replaced document with '{new_doc.original_filename}'.")
+        except Exception as e:
+            messages.error(request, f"Replacement failed: {str(e)}")
+
+        return redirect('students:profile', pk=student.id)
+
+
+class ArchiveStudentDocumentView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.REGISTRAR]
+
+    def post(self, request, pk, doc_id, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+        doc = get_object_or_404(StudentDocument, id=doc_id, student=student)
+
+        if not user_has_any_role(request.user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'archive_document_denied', 'student_id': str(pk), 'document_id': str(doc_id)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        try:
+            archive_student_document(doc=doc, user=request.user, request=request)
+            messages.success(request, f"Archived document '{doc.original_filename}'.")
+        except Exception as e:
+            messages.error(request, f"Archiving failed: {str(e)}")
+
+        return redirect('students:profile', pk=student.id)
+
+
+class UploadStudentPhotoView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.REGISTRAR]
+
+    def post(self, request, pk, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+
+        if not user_has_any_role(request.user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'upload_photo_denied', 'student_id': str(pk)}
+            )
+            return HttpResponseForbidden("Permission denied.")
+
+        uploaded_file = request.FILES.get('photo')
+
+        try:
+            upload_student_photo(student=student, uploaded_file=uploaded_file, user=request.user, request=request)
+            messages.success(request, f"Updated photo for {student.get_full_name()}.")
+        except Exception as e:
+            messages.error(request, f"Photo upload failed: {str(e)}")
+
+        return redirect('students:profile', pk=student.id)
+
 
 
 class StudentStatusUpdateView(LoginRequiredMixin, RoleRequiredMixin, View):

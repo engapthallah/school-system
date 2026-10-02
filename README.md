@@ -119,3 +119,30 @@ Or inside Docker container:
 ```bash
 docker-compose exec web pytest
 ```
+
+---
+
+## 5. Private Storage Architecture & Antivirus Integration
+
+### Private Storage System (`PrivateFileSystemStorage`)
+All student documents (Birth Certificates, Reports, Immunisations) and photo attachments are stored outside public static or media web roots using `PrivateFileSystemStorage` (located at `/app/private_media` or `PRIVATE_MEDIA_ROOT`).
+- **No Public URL Exposure**: `.url()` calls explicitly raise `NotImplementedError`. No `MEDIA_URL` or static routes serve this directory.
+- **Random UUID File Names**: Files are written with random UUID hex filenames to prevent path traversal and guessing attacks. Original filenames are sanitized and stored in database records (`StudentDocument`).
+- **Security Headers**: File downloads enforce `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, and `Cache-Control: private, no-store`.
+
+### Antivirus Integration Hook (`scan_upload`)
+File uploads are passed through `scan_upload(content)` in `apps/students/services.py`. In local and standard deployments, this function is a no-op hook.
+
+To integrate ClamAV or an external antivirus scanner in production:
+```python
+# apps/students/services.py
+
+def scan_upload(content):
+    """Production antivirus integration hook."""
+    import pyclamd
+    cd = pyclamd.ClamdUnixSocket()
+    scan_res = cd.scan_stream(content)
+    if scan_res:
+        raise ValidationError("File upload rejected: Antivirus threat detected.")
+```
+

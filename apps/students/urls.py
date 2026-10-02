@@ -2,7 +2,10 @@ from django.urls import path
 from .views import (
     StudentDirectoryView, SectionRosterView, StudentProfileView,
     CreateParentAccountView, AdmissionWizardView, StudentStatusUpdateView, ExportStudentsCSVView,
-    PendingOverridesView, DecideOverrideRequestView
+    PendingOverridesView, DecideOverrideRequestView,
+    ServeStudentDocumentView, ServeStudentPhotoView,
+    UploadStudentDocumentView, ReplaceStudentDocumentView, ArchiveStudentDocumentView,
+    UploadStudentPhotoView
 )
 
 app_name = 'students'
@@ -17,5 +20,12 @@ urlpatterns = [
     path('<uuid:pk>/', StudentProfileView.as_view(), name='profile'),
     path('<uuid:pk>/status/', StudentStatusUpdateView.as_view(), name='update_status'),
     path('guardians/<uuid:guardian_id>/create-parent/', CreateParentAccountView.as_view(), name='create_parent_account'),
+    path('<uuid:pk>/documents/<uuid:doc_id>/download/', ServeStudentDocumentView.as_view(), name='download_document'),
+    path('<uuid:pk>/documents/upload/', UploadStudentDocumentView.as_view(), name='upload_document'),
+    path('<uuid:pk>/documents/<uuid:doc_id>/replace/', ReplaceStudentDocumentView.as_view(), name='replace_document'),
+    path('<uuid:pk>/documents/<uuid:doc_id>/archive/', ArchiveStudentDocumentView.as_view(), name='archive_document'),
+    path('<uuid:pk>/photo/', ServeStudentPhotoView.as_view(), name='serve_photo'),
+    path('<uuid:pk>/photo/upload/', UploadStudentPhotoView.as_view(), name='upload_photo'),
 ]
+
 

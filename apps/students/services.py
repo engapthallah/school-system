@@ -456,3 +456,237 @@ def generate_students_csv_export(user, search_query='', grade_id=None, section_i
     return output.getvalue(), count
 
 
+import os
+import io
+import uuid
+import hashlib
+import magic
+from PIL import Image, ImageOps
+from django.core.files.base import ContentFile
+from apps.core.storage import PrivateFileSystemStorage
+
+
+def scan_upload(content):
+    """Production hook for scanning uploaded file content with an antivirus (e.g. ClamAV). No-op default."""
+    pass
+
+
+def sanitize_filename(filename):
+    """Sanitize original filename by removing paths, control chars, null bytes, and whitespace."""
+    if not filename:
+        return "unnamed_file"
+    filename = os.path.basename(str(filename))
+    cleaned = "".join(c for c in filename if c.isalnum() or c in "._- ")
+    cleaned = cleaned.strip(" .")
+    return cleaned or "unnamed_file"
+
+
+def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
+    """Validates file upload using libmagic, size constraints, Pillow image checks/EXIF stripping, and PDF security scanning."""
+    if not uploaded_file:
+        raise ValidationError("No file provided.")
+
+    if hasattr(uploaded_file, 'read'):
+        content = uploaded_file.read()
+    else:
+        content = uploaded_file
+
+    if not content or len(content) == 0:
+        raise ValidationError("Uploaded file is empty (0 bytes).")
+
+    max_size = getattr(settings, 'MAX_UPLOAD_SIZE_BYTES', 5 * 1024 * 1024)
+    if len(content) > max_size:
+        raise ValidationError(f"File size ({len(content) / (1024*1024):.2f} MB) exceeds maximum allowed size ({max_size / (1024*1024):.1f} MB).")
+
+    # Antivirus Hook
+    scan_upload(content)
+
+    # 1. Detect Mime Type using libmagic
+    try:
+        detected_mime = magic.from_buffer(content[:4096], mime=True)
+    except Exception as e:
+        raise ValidationError(f"Failed to detect file content type: {str(e)}")
+
+    if category == 'PHOTO':
+        allowed_mimes = {'image/jpeg', 'image/png'}
+    else:
+        allowed_mimes = {'application/pdf', 'image/jpeg', 'image/png'}
+
+    if detected_mime not in allowed_mimes:
+        raise ValidationError(f"Detected file content type '{detected_mime}' is not allowed.")
+
+    # 2. Extension verification against detected mime
+    orig_name = sanitize_filename(getattr(uploaded_file, 'name', 'file'))
+    ext = os.path.splitext(orig_name)[1].lower()
+
+    valid_exts = {
+        'application/pdf': ['.pdf'],
+        'image/jpeg': ['.jpg', '.jpeg'],
+        'image/png': ['.png'],
+    }
+    allowed_exts_for_mime = valid_exts.get(detected_mime, [])
+    if ext not in allowed_exts_for_mime:
+        raise ValidationError(f"File extension '{ext}' does not match detected content type '{detected_mime}'.")
+
+    # 3. Image validation & EXIF stripping for photos / decompression bomb protection
+    if detected_mime in ['image/jpeg', 'image/png']:
+        try:
+            Image.MAX_IMAGE_PIXELS = 10_000_000  # Decompression bomb guard
+            img = Image.open(io.BytesIO(content))
+            img.verify()
+        except Exception as e:
+            raise ValidationError(f"Invalid or corrupted image file: {str(e)}")
+
+        if category == 'PHOTO':
+            try:
+                img_reopen = Image.open(io.BytesIO(content))
+                img_reopen = ImageOps.exif_transpose(img_reopen)
+                
+                output = io.BytesIO()
+                fmt = 'PNG' if detected_mime == 'image/png' else 'JPEG'
+                if fmt == 'JPEG' and img_reopen.mode in ('RGBA', 'P'):
+                    img_reopen = img_reopen.convert('RGB')
+                
+                img_reopen.save(output, format=fmt, quality=90)
+                content = output.getvalue()
+            except Exception as e:
+                raise ValidationError(f"Failed to re-encode image file: {str(e)}")
+
+    # 4. PDF validation & security scan
+    elif detected_mime == 'application/pdf':
+        if not content.startswith(b'%PDF-'):
+            raise ValidationError("Invalid PDF header.")
+
+        active_markers = [b'/JavaScript', b'/JS', b'/Launch', b'/OpenAction', b'/Encrypt']
+        for marker in active_markers:
+            if marker in content:
+                raise ValidationError(f"PDF security check failed: contains disallowed marker '{marker.decode('utf-8', errors='ignore')}' or encryption.")
+
+    # 5. Save to private storage with random UUID filename
+    storage = PrivateFileSystemStorage()
+    uuid_filename = f"{uuid.uuid4().hex}{ext}"
+    saved_rel_path = storage.save(uuid_filename, ContentFile(content))
+    sha256_hash = hashlib.sha256(content).hexdigest()
+
+    return {
+        'file_path': saved_rel_path,
+        'original_filename': orig_name,
+        'file_size': len(content),
+        'sha256': sha256_hash,
+        'detected_content_type': detected_mime
+    }
+
+
+@transaction.atomic
+def upload_student_document(student, document_type, uploaded_file, user, request=None):
+    """Uploads a StudentDocument into private storage with limit enforcement and audit logging."""
+    if not user_has_any_role(user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+        raise ValidationError("Only Admin and Registrar can upload student documents.")
+
+    max_docs = getattr(settings, 'MAX_STUDENT_DOCUMENTS', 20)
+    active_count = StudentDocument.objects.filter(student=student, is_archived=False).count()
+    if active_count >= max_docs:
+        raise ValidationError(f"Maximum document limit ({max_docs}) reached for this student.")
+
+    res = validate_and_process_upload(uploaded_file, category='DOCUMENT')
+
+    doc = StudentDocument.objects.create(
+        student=student,
+        document_type=document_type,
+        file_path=res['file_path'],
+        original_filename=res['original_filename'],
+        file_size=res['file_size'],
+        sha256=res['sha256'],
+        detected_content_type=res['detected_content_type'],
+        is_archived=False,
+        uploaded_by=user
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='DOCUMENT_UPLOADED',
+        actor=user,
+        object_type='StudentDocument',
+        object_id=doc.id,
+        metadata={
+            'student_id': str(student.id),
+            'document_type': document_type,
+            'original_filename': doc.original_filename
+        }
+    )
+    return doc
+
+
+@transaction.atomic
+def replace_student_document(existing_doc, uploaded_file, user, request=None):
+    """Replaces a StudentDocument by archiving the old record and creating a new active record."""
+    if not user_has_any_role(user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+        raise ValidationError("Only Admin and Registrar can replace student documents.")
+
+    existing_doc.is_archived = True
+    existing_doc.save(update_fields=['is_archived'])
+
+    new_doc = upload_student_document(
+        student=existing_doc.student,
+        document_type=existing_doc.document_type,
+        uploaded_file=uploaded_file,
+        user=user,
+        request=request
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='DOCUMENT_REPLACED',
+        actor=user,
+        object_type='StudentDocument',
+        object_id=new_doc.id,
+        metadata={
+            'old_document_id': str(existing_doc.id),
+            'student_id': str(existing_doc.student.id)
+        }
+    )
+    return new_doc
+
+
+@transaction.atomic
+def archive_student_document(doc, user, request=None):
+    """Archives a StudentDocument record. Never hard-deletes file or database row."""
+    if not user_has_any_role(user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+        raise ValidationError("Only Admin and Registrar can archive student documents.")
+
+    doc.is_archived = True
+    doc.save(update_fields=['is_archived'])
+
+    record_audit_event(
+        request=request,
+        event_type='DOCUMENT_ARCHIVED',
+        actor=user,
+        object_type='StudentDocument',
+        object_id=doc.id,
+        metadata={'student_id': str(doc.student.id)}
+    )
+    return doc
+
+
+@transaction.atomic
+def upload_student_photo(student, uploaded_file, user, request=None):
+    """Uploads and normalizes a student photo into private storage with EXIF stripping."""
+    if not user_has_any_role(user, [RoleCode.ADMIN, RoleCode.REGISTRAR]):
+        raise ValidationError("Only Admin and Registrar can upload student photos.")
+
+    res = validate_and_process_upload(uploaded_file, category='PHOTO')
+
+    student.photo.name = res['file_path']
+    student.save(update_fields=['photo'])
+
+    record_audit_event(
+        request=request,
+        event_type='PHOTO_UPLOADED',
+        actor=user,
+        object_type='Student',
+        object_id=student.id,
+        metadata={'file_path': res['file_path']}
+    )
+    return student
+
+
