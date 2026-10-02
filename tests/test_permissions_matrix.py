@@ -127,3 +127,61 @@ def test_field_allowlists_per_role(db, create_roles):
     assert "medical_alerts" in student_fields_dual
     assert "national_id_number" in guardian_fields_dual
 
+
+def test_accountant_visibility_across_statuses_and_fields(db, create_roles):
+    """Test that Accountant sees all student statuses except APPLICANT, with guardian contact info, but no sensitive medical, notes, national ID or documents."""
+    from apps.students.models import Student, StudentStatus, Guardian, StudentGuardian
+    from apps.students.selectors import students_visible_to, get_student_field_allowlist, get_guardian_field_allowlist, can_view_documents
+
+    import datetime
+    accountant = User.objects.create_user(phone_number="+252615999888", password="Password123!")
+    accountant.roles.add(create_roles[RoleCode.ACCOUNTANT])
+
+    dob = datetime.date(2015, 1, 1)
+
+    # Create students across all statuses
+    s_applicant = Student.objects.create(first_name="App", last_name="Licant", status=StudentStatus.APPLICANT, date_of_birth=dob, gender="MALE")
+    s_active = Student.objects.create(first_name="Act", last_name="Ive", status=StudentStatus.ACTIVE, date_of_birth=dob, gender="MALE")
+    s_suspended = Student.objects.create(first_name="Sus", last_name="Pended", status=StudentStatus.SUSPENDED, date_of_birth=dob, gender="MALE")
+    s_transferred = Student.objects.create(first_name="Trans", last_name="Ferred", status=StudentStatus.TRANSFERRED, date_of_birth=dob, gender="MALE")
+    s_graduated = Student.objects.create(first_name="Grad", last_name="Uated", status=StudentStatus.GRADUATED, date_of_birth=dob, gender="MALE")
+    s_withdrawn = Student.objects.create(first_name="With", last_name="Drawn", status=StudentStatus.WITHDRAWN, date_of_birth=dob, gender="MALE")
+    s_archived = Student.objects.create(first_name="Arch", last_name="Ived", status=StudentStatus.ACTIVE, is_archived=True, date_of_birth=dob, gender="MALE")
+
+    guardian = Guardian.objects.create(full_name="Parent One", phone_number="+252615111222", national_id_number="SOM-999")
+    StudentGuardian.objects.create(student=s_active, guardian=guardian, relationship="FATHER", is_primary_contact=True)
+
+    visible_ids = set(students_visible_to(accountant).values_list('id', flat=True))
+
+    # Must see ACTIVE, SUSPENDED, TRANSFERRED, GRADUATED, WITHDRAWN
+    assert s_active.id in visible_ids
+    assert s_suspended.id in visible_ids
+    assert s_transferred.id in visible_ids
+    assert s_graduated.id in visible_ids
+    assert s_withdrawn.id in visible_ids
+
+    # Must NOT see APPLICANT or is_archived=True
+    assert s_applicant.id not in visible_ids
+    assert s_archived.id not in visible_ids
+
+    # Field allowlist checks
+    student_fields = get_student_field_allowlist(accountant)
+    guardian_fields = get_guardian_field_allowlist(accountant)
+
+    # Basic identity and guardian contact allowed
+    assert 'first_name' in student_fields
+    assert 'last_name' in student_fields
+    assert 'admission_number' in student_fields
+    assert 'status' in student_fields
+    assert 'full_name' in guardian_fields
+    assert 'phone_number' in guardian_fields
+    assert 'email' in guardian_fields
+
+    # Sensitive fields blocked
+    assert 'medical_alerts' not in student_fields
+    assert 'notes' not in student_fields
+    assert 'national_id_number' not in guardian_fields
+
+    # Document access denied
+    assert can_view_documents(accountant, s_active) is False
+

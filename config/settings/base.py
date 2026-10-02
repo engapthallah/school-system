@@ -66,8 +66,6 @@ TEMPLATES = [
     },
 ]
 
-SCHOOL_NAME = config('SCHOOL_NAME', default='School Management System')
-
 WSGI_APPLICATION = 'config.wsgi.application'
 
 # Database Configuration (PostgreSQL Only)

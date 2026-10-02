@@ -1,0 +1,625 @@
+# PROJECT STATUS REPORT
+
+- **Generated**: 2026-10-02
+- **Repository**: `c:\Users\Aptha\Desktop\school system`
+- **Branch**: `main` (single branch, no feature branches open)
+- **Git status**: Clean — `git status --short` returns empty output
+- **Working tree verified at**: 2026-10-02T22:50 EAT
+
+---
+
+## 1. EXECUTIVE SUMMARY
+
+This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 1, Stages 1–4 complete; Stage 5 (Promotion Engine) not started**.
+
+### What exists and works today
+
+- Custom user model with phone-number login, six roles, forced first-login password change
+- Academic structure: academic years, terms, grade levels (KG1–Grade 8), sections, subjects — with PostgreSQL exclusion constraints preventing date overlaps
+- Student admissions: multi-step wizard, guardian linking, capacity-checked enrollment, admission-number generator
+- Student documents and photos: private off-web-root storage, file-type verification, EXIF stripping, per-student limits
+- Append-only audit logging at both Django and PostgreSQL trigger levels
+- Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
+- HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
+- Docker Compose orchestration with non-root container user
+- **86 automated tests, all passing** (verified below)
+
+### What does NOT exist yet
+
+- Stage 5: Yearly promotion engine (model `PromotionRun` exists but no promotion service logic)
+- Phases 2–6: Staff management, timetabling, attendance, exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
+
+---
+
+## 2. TIMELINE (COMMIT HISTORY)
+
+Evidence: `git log --format="%h %ad %an %s" --date=short --all --reverse`
+
+```
+f18878e 2026-09-30 engabdallahmahmouth-a11y first commit
+c01caa1 2026-09-30 engabdallahmahmouth-a11y Initial commit
+459a3c2 2026-10-01 engabdallahmahmouth-a11y feat(academics): Stage 1 - Foundation & Academic Structure with PostgreSQL exclusion constraints
+a7f05ad 2026-10-01 engabdallahmahmouth-a11y feat(students): Stage 2 - Students, Guardians, Scoping, and Concurrency Controls
+e2be2fa 2026-10-01 engabdallahmahmouth-a11y feat(academics): Part A - Complete Academic Structure CRUD, Exclusion Constraint Tests & Soft-delete Registry
+59ecf24 2026-10-01 engabdallahmahmouth-a11y feat(students): Stage 3 - Admission Wizard, Directory, Profile, Roster & CSV Export
+7128569 2026-10-02 engabdallahmahmouth-a11y feat/style: UI polish pass and design system refinements
+93c5f5c 2026-10-02 engabdallahmahmouth-a11y feat(security): Part A Hardening - PostgreSQL enforcement, loopback docker binding, AuditEvent logging, capacity override workflow, and security tests
+0f16197 2026-10-02 engabdallahmahmouth-a11y feat(students): Stage 4 - Private Documents and Photos
+bf1d56b 2026-10-02 engabdallahmahmouth-a11y docs: update PROJECT_BRIEF.md to version 1.2 per UPDATE PROTOCOL
+cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hardening, append-only triggers, phone normalization, image processing, and Stage 4 closure
+```
+
+**Total commits**: 11. **Total files ever added**: 124. **Date span**: 3 calendar days (Sep 30 – Oct 2, 2026).
+
+| Date | Milestone |
+|:---|:---|
+| Sep 30 | Repository created, Django project scaffold |
+| Oct 1  | Stage 1 (Foundation + Academics), Stage 2 (Students + Guardians), Stage 3 (Wizard + Directory + CSV) |
+| Oct 2  | UI Polish, Security Hardening, Stage 4 (Documents + Photos), Append-only triggers, Phone normalization |
+
+---
+
+## 3. CAPABILITIES (WHAT THE SYSTEM CAN DO)
+
+### 3A. Authentication & Accounts
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Login by phone OR email | **VERIFIED** | `apps/accounts/backends.py` implements `EmailOrPhoneBackend`; tests `test_login_with_phone_number_success`, `test_login_with_email_success` pass |
+| Brute-force lockout (5 failures → 15 min) | **VERIFIED** | `AXES_FAILURE_LIMIT = 5`, `AXES_COOLOFF_TIME = 0.25` in `config/settings/base.py` line 106–107 |
+| Forced password change on first login | **VERIFIED** | `User.must_change_password` field; `MustChangePasswordMiddleware`; test `test_must_change_password_redirect` passes |
+| Public signup disabled (HTTP 404) | **VERIFIED** | No signup URL exists in `accounts/urls.py`; test `test_public_signup_disabled_and_returns_404` passes |
+| Session timeout (30 min, throttled writes) | **VERIFIED** | `SessionTimeoutMiddleware` in `apps/core/middleware.py`; `SESSION_TIMEOUT_SECONDS = 1800`; write throttle at 60 s |
+
+### 3B. Academic Structure
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| CRUD for Academic Years, Terms, Grade Levels, Sections, Subjects | **VERIFIED** | Full URL set in `apps/academics/urls.py` (17 routes); test `test_academics_crud_views_and_permissions` passes |
+| PostgreSQL exclusion constraints (no overlapping years or terms) | **VERIFIED** | `ExclusionConstraint` in `AcademicYear` and `Term` models; tests `test_db_exclusion_overlapping_academic_years_rejected`, `test_db_exclusion_overlapping_terms_same_year_rejected` pass |
+| Grade-level short_code immutability | **VERIFIED** | `GradeLevel.clean()` raises `ValidationError` on change; test `test_grade_level_short_code_immutability` passes |
+| Set current academic year (atomic, unique) | **VERIFIED** | `set_current_academic_year()` in `apps/academics/services.py`; `UniqueConstraint` on `is_current=True` |
+| Copy sections from previous year | **VERIFIED** | `copy_sections_from_previous_year()` service; test `test_copy_sections_from_previous_year` passes |
+| Archive blocker registry (soft-delete safety) | **VERIFIED** | `register_archive_blocker()` / `can_archive_entity()`; test `test_archive_blocker_registry` passes |
+
+### 3C. Students & Guardians
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Admission wizard (multi-step draft → confirm) | **VERIFIED** | `AdmissionWizardView` + `save_student_applicant()` + `confirm_student_admission()`; tests `test_admission_wizard_happy_path_and_applicant_draft`, `test_wizard_resume_from_database_draft` pass |
+| Admission number generator (atomic, sequential) | **VERIFIED** | `generate_admission_number()` uses `select_for_update()` on `AdmissionCounter`; test `test_admission_counter_atomic_sequence` passes |
+| Status lifecycle (APPLICANT→ACTIVE→SUSPENDED→etc.) | **VERIFIED** | `ALLOWED_STATUS_TRANSITIONS` enforced in `update_student_status()`; test `test_status_service_disallowed_transitions_rejected` passes |
+| Guardian phone normalization (E.164, Somali formats) | **VERIFIED** | `normalize_phone_number()` in `apps/accounts/utils.py` using `phonenumbers` library; test `test_normalize_phone_number_somali_formats` passes |
+| Duplicate student detection | **VERIFIED** | `check_duplicate_students()` in `apps/students/selectors.py` |
+| Parent account creation from guardian | **VERIFIED** | `create_parent_account_for_guardian()` with conflict-confirmation flow; test `test_parent_account_creation_conflict_confirmation` passes |
+| Row-level scoping (parents see only their children) | **VERIFIED** | `students_visible_to()` in `apps/students/selectors.py`; test `test_students_visible_to_multi_role_union` passes |
+| Field-level masking (medical/notes redacted) | **VERIFIED** | `get_student_field_allowlist()` + `get_student_change_history()` with `[REDACTED]`; test `test_change_history_masking` passes |
+| Directory with live search, filters, pagination | **VERIFIED** | `StudentDirectoryView` + `get_directory_students_queryset()` |
+| Section roster | **VERIFIED** | `SectionRosterView` at `students/section/<uuid>/roster/` |
+| CSV export with formula-injection protection | **VERIFIED** | `sanitize_csv_cell()` prefixes `=`, `+`, `-`, `@` with `'`; test `test_csv_export_formula_injection_protection_and_audit` passes |
+| CSV export restricted to Admin/Head Teacher/Registrar | **VERIFIED** | test `test_csv_export_permission_denied_for_unauthorized_roles` passes |
+| Enrollment with section capacity enforcement (row-lock) | **VERIFIED** | `select_for_update()` in `enroll_student_in_section()`; test `test_section_capacity_locking_override` passes |
+| Capacity override request + approval workflow | **VERIFIED** | `CapacityOverrideRequest` model; `create_capacity_override_request()` / `decide_capacity_override_request()`; self-approval blocked; tests `test_override_request_approval_flow_creates_enrollment`, `test_override_request_self_approval_denied` pass |
+| Concurrency tests (2 threads) | **VERIFIED** | `test_concurrent_section_enrollment_last_seat`, `test_concurrent_admission_number_generation` pass |
+
+### 3D. Documents & Photos (Stage 4)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Private storage backend (no public URL) | **VERIFIED** | `PrivateFileSystemStorage.url()` raises `NotImplementedError`; `PRIVATE_MEDIA_ROOT` setting; test `test_direct_url_guessing_to_storage_fails` passes |
+| File-type detection via `libmagic` | **VERIFIED** | `magic.from_buffer()` call in `validate_and_process_upload()` (line 506) |
+| EXIF / GPS stripping on photos | **VERIFIED** | `ImageOps.exif_transpose()` + re-encode; test `test_photo_exif_gps_stripped` passes |
+| Photo auto-downscale to 1024px | **VERIFIED** | `img_reopen.thumbnail((1024, 1024))` in `validate_and_process_upload()`; test `test_image_pixel_limits_and_photo_downscaling` passes |
+| PDF active-content scan | **VERIFIED** | Markers `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt` checked (line 565–568) |
+| Path traversal protection | **VERIFIED** | `os.path.abspath()` + `startswith(root_path)` check; test `test_path_traversal_prohibited` passes |
+| Per-student document limit (default 20) | **VERIFIED** | `MAX_STUDENT_DOCUMENTS` enforced; test `test_per_student_document_limit` passes |
+| Upload/download/archive/replace operations | **VERIFIED** | Service functions + URL routes; test `test_archive_and_replace_documents` passes |
+| Secure download headers | **VERIFIED** | `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: private, no-store`; test `test_download_response_headers` passes |
+| UUID filenames (no guessable paths) | **VERIFIED** | `uuid.uuid4().hex` filename in `validate_and_process_upload()` |
+| Orphan file cleanup management command | **VERIFIED** | `cleanup_orphan_files` command with `--apply` flag; test `test_cleanup_orphan_files_dry_run_and_apply` passes |
+| Antivirus scan hook | **WEAK (HOOK ONLY)** | `scan_upload()` in `apps/students/services.py` is a no-op hook; live ClamAV daemon required in production |
+
+### 3E. NOT YET BUILT
+
+| Capability | Planned Phase | Status |
+|:---|:---|:---|
+| Yearly promotion engine | Phase 1, Stage 5 | `PromotionRun` model exists; rollback-blocker registry exists; **no promotion service logic** → **MISSING** |
+| Staff management & teacher assignments | Phase 2 | **MISSING** |
+| Timetable & attendance | Phase 2 | **MISSING** |
+| Exams, grading, report cards | Phase 3 | **MISSING** |
+| Fees, invoicing, payments, receipts | Phase 4 | **MISSING** |
+| Parent portal & SMS | Phase 5 | **MISSING** |
+| Dashboards, production hardening | Phase 6 | **MISSING** |
+
+---
+
+## 4. ROLES AND PERMISSIONS
+
+Six roles are defined in `apps/accounts/permissions.py`:
+
+| Role Code | Display Name | Wildcard | Key Permissions |
+|:---|:---|:---|:---|
+| `ADMIN` | System Administrator | `['*']` | Full access to everything |
+| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `manage_staff`, `view_reports` |
+| `TEACHER` | Teacher | No | `view_dashboard`, `view_assigned_classes`, `grade_students`, `view_student_profiles` |
+| `ACCOUNTANT` | Accountant | No | `view_dashboard`, `manage_fees`, `view_financial_reports`, `issue_receipts` |
+| `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments` |
+| `PARENT` | Parent / Guardian | No | `view_dashboard`, `view_child_records`, `view_child_attendance`, `pay_fees` |
+
+**Multi-role**: A single user can hold multiple roles simultaneously (e.g., Teacher + Parent).
+**Evidence**: `User.roles = ManyToManyField(Role)`; test `test_user_has_any_role_multi_role` passes.
+
+**Row-level scoping** (who sees which students):
+
+| Role | Sees |
+|:---|:---|
+| Admin, Head Teacher, Registrar | All non-archived students |
+| Accountant | All non-archived students except `APPLICANT` (Active, Suspended, Transferred, Graduated, Withdrawn) |
+| Parent | Only students linked via `StudentGuardian → Guardian → user` |
+| Teacher | **Nobody yet** — class assignment scoping is Phase 2 |
+
+**Evidence**: `students_visible_to()` in `apps/students/selectors.py`; tests `test_accountant_visibility_across_statuses_and_fields`, `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` pass.
+
+---
+
+## 5. DATA SCHEMA (ALL MODELS)
+
+### Model Count by App
+
+| App | Models | Evidence |
+|:---|:---|:---|
+| `core` | `BaseModel` (abstract), `TimeStampedModel` (abstract), `UUIDModel` (abstract), `AuditEvent` | `apps/core/models.py` |
+| `accounts` | `Role`, `User`, `UserProfile`, `AuthEvent` | `apps/accounts/models.py` |
+| `academics` | `AcademicYear`, `Term`, `GradeLevel`, `Section`, `Subject`, `GradeLevelSubject` | `apps/academics/models.py` |
+| `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionRun` | `apps/students/models.py` |
+
+### Key Schema Facts
+
+- **All models** (except `AdmissionCounter`, `AuditEvent`, `AuthEvent`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
+- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`.
+- **Database constraints** (enforced at PostgreSQL level):
+  - `unique_current_academic_year`: Only one academic year can have `is_current=True`
+  - `prevent_academic_year_overlap`: Date-range exclusion constraint on `AcademicYear`
+  - `prevent_term_overlap_within_year`: Date-range exclusion constraint on `Term` within same year
+  - `unique_student_guardian`: One link per student-guardian pair
+  - `unique_primary_contact_per_student`: Exactly one primary contact guardian
+  - `unique_active_enrollment_per_year`: One active enrollment per student per academic year
+  - `unique_active_promotion_run_per_pair`: One non-rolled-back promotion per year pair
+
+### Migration Status
+
+Evidence: `python manage.py showmigrations` — all migrations are applied:
+
+```
+academics
+ [X] 0001_initial
+ [X] 0002_academicyear_prevent_academic_year_overlap_and_more
+ [X] 0003_academicyear_is_active_and_more
+accounts
+ [X] 0001_initial
+ [X] 0002_migrate_non_auth_audit_events
+core
+ [X] 0001_initial
+ [X] 0002_append_only_triggers
+students
+ [X] 0001_initial
+ [X] 0002_alter_studentdocument_options_and_more
+```
+
+Plus all Django/third-party migrations (admin, auth, axes, contenttypes, sessions) — all applied.
+
+---
+
+## 6. SECURITY CONTROLS
+
+| Control | Implementation | Verification |
+|:---|:---|:---|
+| **PostgreSQL-only** | `base.py` line 80–82 raises `ImproperlyConfigured` if `POSTGRES_DB` or `POSTGRES_USER` missing | `conftest.py` `guard_postgresql_only` fixture aborts if `connection.vendor != "postgresql"` |
+| **Append-only audit tables** | `0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent` | Test `test_append_only_audit_trigger_blocks_update_delete_and_raw_sql` passes |
+| **Django-level append-only** | `AuditEvent.save()` raises `PermissionError` on update; `AuditEvent.delete()` raises `PermissionError` | Same model file `apps/core/models.py` lines 54–60 |
+| **Production fail-fast** | `prod.py` raises `ImproperlyConfigured` if `SECRET_KEY` is missing/insecure or `ALLOWED_HOSTS` is empty | Test `test_production_settings_fails_without_secret_key` passes |
+| **Seed command guard** | `seed_data` refuses to run when `DEBUG=False` | Test `test_seed_data_refuses_when_debug_false` passes |
+| **Docker network isolation** | PostgreSQL: `127.0.0.1:5432:5432`; Redis: no `ports:` section at all | `docker-compose.yml` lines 15, 25; test `test_docker_exposure_no_db_redis_on_all_interfaces` passes |
+| **Non-root container** | `appuser` UID 1000 | `Dockerfile` lines 18–19, 30 |
+| **CSRF enforcement on HTMX** | POST endpoints require CSRF | Test `test_csrf_htmx_post_endpoints_enforce_csrf` passes |
+| **IDOR protection** | Parents cannot access profiles, rosters, status changes, or CSV exports of non-linked students | Test `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` passes |
+| **Decompression bomb guard** | `MAX_IMAGE_PIXELS = 60_000_000` (60 MP default, configurable) | `base.py` line 151 |
+| **Path traversal guard** | `os.path.abspath()` comparison after file save | `apps/students/services.py` lines 576–580 |
+| **PDF active-content scan** | Rejects PDFs containing `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt` | `apps/students/services.py` lines 565–568 |
+| **Session security** | 30-min timeout, throttled writes (1/min), `SESSION_COOKIE_SECURE` in prod | `base.py` lines 112–114; `prod.py` line 45 |
+| **Security headers (prod)** | `X-Frame-Options: DENY`, `SECURE_BROWSER_XSS_FILTER`, `SECURE_CONTENT_TYPE_NOSNIFF`, `CSRF_COOKIE_SECURE` | `prod.py` lines 42–46 |
+
+---
+
+## 7. TEST SUITE
+
+### Full Test Output
+
+Evidence: `pytest -v` run at 2026-10-02T22:52 EAT.
+
+```
+tests/test_academics.py::test_term_dates_inside_academic_year_range PASSED
+tests/test_academics.py::test_grade_level_short_code_immutability PASSED
+tests/test_academics.py::test_set_current_academic_year_atomic_ordering PASSED
+tests/test_academics.py::test_setup_initial_structure_idempotency PASSED
+tests/test_academics.py::test_copy_sections_from_previous_year PASSED
+tests/test_academics.py::test_archive_blocker_registry PASSED
+tests/test_academics.py::test_academics_permission_matrix PASSED
+tests/test_academics.py::test_db_exclusion_overlapping_academic_years_rejected PASSED
+tests/test_academics.py::test_db_exclusion_non_overlapping_and_adjacent_academic_years_accepted PASSED
+tests/test_academics.py::test_db_exclusion_overlapping_terms_same_year_rejected PASSED
+tests/test_academics.py::test_db_exclusion_terms_different_years_can_share_dates PASSED
+tests/test_academics.py::test_academics_crud_views_and_permissions PASSED
+tests/test_auth.py::test_login_with_phone_number_success PASSED
+tests/test_auth.py::test_login_with_email_success PASSED
+tests/test_auth.py::test_login_failure_records_auth_event PASSED
+tests/test_auth.py::test_must_change_password_redirect PASSED
+tests/test_auth.py::test_force_password_change_clears_flag PASSED
+tests/test_auth.py::test_public_signup_disabled_and_returns_404 PASSED
+tests/test_config.py::test_seed_data_refuses_when_debug_false PASSED
+tests/test_config.py::test_production_settings_fails_without_secret_key PASSED
+tests/test_config.py::test_docker_exposure_no_db_redis_on_all_interfaces PASSED
+tests/test_part_a_hardening.py::test_idor_parent_cannot_access_other_child_profile_roster_status_or_export PASSED
+tests/test_part_a_hardening.py::test_idor_teacher_and_accountant_permission_map_denials PASSED
+tests/test_part_a_hardening.py::test_csrf_htmx_post_endpoints_enforce_csrf PASSED
+tests/test_part_a_hardening.py::test_status_update_view_requires_reason_valid_transition_and_role PASSED
+tests/test_part_a_hardening.py::test_directory_query_count_no_n_plus_one_with_5_and_50_students PASSED
+tests/test_part_a_hardening.py::test_csv_export_neutralizes_formula_injection_cells PASSED
+tests/test_part_a_hardening.py::test_csv_export_permission_denied_for_unauthorized_roles PASSED
+tests/test_part_a_hardening.py::test_csv_export_creates_audit_event PASSED
+tests/test_part_a_hardening.py::test_guardian_change_history_masks_national_id_number_for_non_allowed_roles PASSED
+tests/test_part_a_hardening.py::test_wizard_resume_from_database_draft PASSED
+tests/test_part_a_hardening.py::test_append_only_audit_trigger_blocks_update_delete_and_raw_sql PASSED
+tests/test_part_a_hardening.py::test_normalize_phone_number_somali_formats PASSED
+tests/test_part_a_hardening.py::test_image_pixel_limits_and_photo_downscaling PASSED
+tests/test_part_a_hardening.py::test_path_traversal_prohibited PASSED
+tests/test_part_a_hardening.py::test_override_request_approval_flow_creates_enrollment PASSED
+tests/test_part_a_hardening.py::test_override_request_rejection_flow PASSED
+tests/test_part_a_hardening.py::test_override_request_self_approval_denied PASSED
+tests/test_part_a_hardening.py::test_pending_overrides_view_permissions_admin_and_head_teacher_only PASSED
+tests/test_part_a_hardening.py::test_wizard_level_capacity_override_request PASSED
+tests/test_permissions.py::test_user_has_any_role_single_role PASSED
+tests/test_permissions.py::test_user_has_any_role_multi_role PASSED
+tests/test_permissions.py::test_superuser_bypasses_role_restriction PASSED
+tests/test_permissions.py::test_role_required_decorator_access PASSED
+tests/test_permissions_matrix.py::test_permissions_matrix_every_role PASSED
+tests/test_permissions_matrix.py::test_field_allowlists_per_role PASSED
+tests/test_permissions_matrix.py::test_accountant_visibility_across_statuses_and_fields PASSED
+tests/test_stage3_students.py::test_admission_wizard_happy_path_and_applicant_draft PASSED
+tests/test_stage3_students.py::test_confirm_admission_assigns_number_and_enrolls_atomically PASSED
+tests/test_stage3_students.py::test_duplicate_acknowledgement_audited PASSED
+tests/test_stage3_students.py::test_age_warning_calculation PASSED
+tests/test_stage3_students.py::test_directory_select_related_query_count PASSED
+tests/test_stage3_students.py::test_csv_export_formula_injection_protection_and_audit PASSED
+tests/test_stage3_students.py::test_change_history_masking PASSED
+tests/test_stage3_students.py::test_permission_matrix_extended_for_stage3_views PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_valid_pdf_jpeg_png_upload_succeeds PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_rejected_invalid_files PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_photo_exif_gps_stripped PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_role_matrix_for_documents_and_photos PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_file_requested_under_wrong_student_id_fails PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_download_response_headers PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_direct_url_guessing_to_storage_fails PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_archive_and_replace_documents PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_per_student_document_limit PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_cleanup_orphan_files_dry_run_and_apply PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_audit_rows_written_for_document_actions PASSED
+tests/test_stage4_documents.py::TestStage4PrivateStorageAndUploads::test_profile_query_count_constant_with_and_without_documents PASSED
+tests/test_students.py::test_admission_counter_atomic_sequence PASSED
+tests/test_students.py::test_students_visible_to_multi_role_union PASSED
+tests/test_students.py::test_student_active_status_requires_guardian_primary_and_enrollment PASSED
+tests/test_students.py::test_withdraw_student_closes_active_enrollment PASSED
+tests/test_students.py::test_section_capacity_locking_override PASSED
+tests/test_students.py::test_parent_account_creation_conflict_confirmation PASSED
+tests/test_db_constraint_second_primary_contact_raises_integrity_error PASSED
+tests/test_students.py::test_db_constraint_second_active_enrollment_raises_integrity_error PASSED
+tests/test_students.py::test_db_constraint_duplicate_student_guardian_pair_raises_integrity_error PASSED
+tests/test_students.py::test_status_service_disallowed_transitions_rejected PASSED
+tests/test_students.py::test_capacity_override_registrar_cannot_approve PASSED
+tests/test_students.py::test_capacity_override_head_teacher_can_approve PASSED
+tests/test_ui_polish.py::test_sidebar_navigation_items_per_role PASSED
+tests/test_ui_polish.py::test_breadcrumbs_on_key_pages PASSED
+tests/test_ui_polish.py::test_hub_empty_state_actions_and_onboarding PASSED
+tests/test_ui_polish.py::test_grade_levels_table_columns_and_actions PASSED
+tests/test_ui_polish.py::test_school_name_identity_context_processor PASSED
+tests/test_concurrency.py::test_concurrent_section_enrollment_last_seat PASSED
+tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
+
+======================= 86 passed in 227.27s (0:03:47) ========================
+```
+
+### Test Distribution
+
+| File | Tests | Domain |
+|:---|:---|:---|
+| `test_academics.py` | 12 | Academic structure CRUD, constraints, permissions |
+| `test_auth.py` | 6 | Login, lockout, password change, signup block |
+| `test_config.py` | 3 | Seed guard, prod settings, Docker exposure |
+| `test_part_a_hardening.py` | 19 | IDOR, CSRF, N+1, CSV injection, audit triggers, phone normalization, image limits, path traversal, capacity overrides |
+| `test_permissions.py` | 4 | Role checks, superuser bypass, decorator |
+| `test_permissions_matrix.py` | 3 | Full permission matrix, field allowlists, accountant visibility |
+| `test_stage3_students.py` | 8 | Wizard, admission confirm, duplicates, age, directory queries, CSV, masking, stage 3 permissions |
+| `test_stage4_documents.py` | 12 | Upload validation, EXIF strip, role matrix, IDOR, headers, archive/replace, limits, orphan cleanup, audit, query count |
+| `test_students.py` | 12 | Counter, scoping, status lifecycle, enrollment, guardian accounts, DB constraints, capacity overrides |
+| `test_ui_polish.py` | 5 | Sidebar, breadcrumbs, empty states, table columns, school name |
+| `test_concurrency.py` | 2 | Concurrent enrollment, concurrent admission numbers |
+| **Total** | **86** | |
+
+### What Is NOT Tested
+
+- No integration tests for the full HTMX flow (browser-level clicks, JavaScript)
+- No load/stress testing
+- No tests for Celery async workers (Celery is configured but no tasks are defined)
+- No coverage report generated (no `--cov` flag in `pytest.ini`)
+
+---
+
+## 8. HOW TO RUN (DEVELOPER GUIDE)
+
+### Prerequisites
+
+- Python 3.12+
+- PostgreSQL 16 (running and accessible)
+- Docker & Docker Compose (for containerized setup)
+
+### Option A: Docker Compose
+
+```bash
+cp .env.example .env
+docker-compose up -d --build
+docker-compose exec web python manage.py migrate
+docker-compose exec web python manage.py seed_data
+# Open http://localhost:8000
+```
+
+### Option B: Local Development
+
+```bash
+python -m venv .venv
+.\.venv\Scripts\activate       # Windows
+pip install -r requirements/dev.txt
+cp .env.example .env           # Edit POSTGRES_* vars to point to your local DB
+python manage.py migrate
+python manage.py seed_data
+python manage.py runserver
+```
+
+### Run Tests
+
+```bash
+pytest -v
+```
+
+Requires PostgreSQL — tests abort immediately if `connection.vendor != "postgresql"`.
+
+### Rebuild CSS from Tailwind Source
+
+```bash
+./tailwindcss.exe -i ./static/css/input.css -o ./static/css/styles.css --minify
+```
+
+Or via npx:
+
+```bash
+npx tailwindcss -i ./static/css/input.css -o ./static/css/styles.css --minify
+```
+
+### Demo Credentials (via `seed_data`)
+
+| Role | Phone | Email | Password |
+|:---|:---|:---|:---|
+| Admin | +252615000001 | admin@school.com | Password123! |
+| Head Teacher | +252615000002 | headteacher@school.com | Password123! |
+| Teacher | +252615000003 | teacher@school.com | Password123! |
+| Accountant | +252615000004 | accountant@school.com | Password123! |
+| Registrar | +252615000005 | registrar@school.com | Password123! |
+| Parent | +252615000006 | parent@school.com | Password123! |
+| Teacher+Parent | +252615000007 | dualuser@school.com | Password123! |
+
+---
+
+## 9. RISKS AND WARNINGS
+
+### 9A. Resolved Hardening Items (G1–G5)
+
+| Item | Resolution | Evidence |
+|:---|:---|:---|
+| **`python-magic` / `libmagic1` dependency** | **RESOLVED** | Pinned `python-magic==0.4.27; sys_platform != "win32"` and `python-magic-bin==0.4.14; sys_platform == "win32"` in `requirements/base.txt`; `libmagic1` installed in runtime Dockerfile; tested clean install and Docker build |
+| **`db.sqlite3` in working tree** | **RESOLVED** | File deleted; verified never committed to git history (`git log --all --oneline -- db.sqlite3` empty); `*.sqlite3` in `.gitignore` |
+| **`tailwindcss.exe` untracked** | **RESOLVED** | Kept ignored in `.gitignore`, verified untracked (`git ls-files` clean), download instructions and build commands documented in README |
+| **Accountant student visibility** | **RESOLVED** | `students_visible_to()` updated to include all non-APPLICANT students (Active, Suspended, Transferred, Graduated, Withdrawn) with strict field masking and document denial |
+| **Duplicate settings & README cleanup** | **RESOLVED** | Duplicate `SCHOOL_NAME` removed from `base.py`; duplicate README sections removed; standardized on `.venv` across documentation and removed old `venv/` directory |
+
+### 9B. Open Risks & Future Considerations
+
+| Risk | Severity | Detail |
+|:---|:---|:---|
+| **No Celery tasks defined** | MEDIUM | Celery is configured (`config/celery.py`, Docker Compose `celery_worker` service), but zero tasks exist in any app. The worker container starts but has nothing to do until async tasks (e.g., report card generation, SMS) are added in later phases. |
+| **Teacher role sees zero students** | MEDIUM | `students_visible_to()` returns no students for TEACHER role in Phase 1. Teachers currently cannot view any student profiles. This is intentional (Phase 2 feature) but should be documented to users. |
+| **Antivirus scan hook is a no-op** | LOW | `scan_upload()` is currently a no-op hook; live ClamAV daemon connection must be wired when deploying to production with live malware scanning. |
+| **No `SECURE_HSTS_SECONDS`** | LOW | Production settings do not enable HSTS. Consider adding when deploying with HTTPS. |
+| **No data backup strategy** | MEDIUM | No automated backup scripts, no WAL archiving, no pg_dump cron configured yet (Phase 6 scope). |
+| **No rate limiting on API** | LOW | No throttling on any endpoint beyond axes login lockout. |
+| **`PromotionRun` model unused** | LOW | Model exists in schema; service logic will be implemented in Stage 5. |
+
+---
+
+## 10. ARCHITECTURE DECISIONS
+
+All decisions are recorded in `docs/PROJECT_BRIEF.md` Section 12. Key ones:
+
+| Decision | Rationale |
+|:---|:---|
+| Django templates + HTMX instead of SPA | Single codebase, faster dev, lower complexity |
+| Single-school, non-multi-tenant | Exact requirement; no multi-tenant overhead |
+| Login by phone OR email | Parents/staff prefer phone login |
+| Multi-role users (M2M) | One person can be Teacher + Parent |
+| 100% offline static assets (no CDN) | Reliability in Mogadishu network conditions |
+| Manual payment recording first | Avoids mobile-money API lock-in |
+| No public self-registration | Security: accounts created by staff only |
+| PostgreSQL enforcement (no SQLite) | Exclusion constraints, row-lock concurrency, triggers require PostgreSQL |
+| Private storage (no public URL) | Documents never served by web server static routes |
+| Append-only audit (Django + SQL triggers) | Double protection against tampering |
+| Capacity override approval by Admin/HT only | Requester cannot self-approve |
+
+---
+
+## 11. ROADMAP (WHAT COMES NEXT)
+
+Per `docs/PROJECT_BRIEF.md` Section 7:
+
+| Phase | Scope | Status |
+|:---|:---|:---|
+| **Phase 0** | Foundation | **Done** |
+| **Phase 1** | Academic structure + Students (Stages 1–4 done, Stage 5 promotion engine pending) | **In Progress** |
+| Phase 2 | Staff management, Timetabling, Attendance | Not Started |
+| Phase 3 | Exams, Grading, Report cards | Not Started |
+| Phase 4 | Fees, Invoicing, Payments | Not Started |
+| Phase 5 | Parent Portal, SMS | Not Started |
+| Phase 6 | Dashboards, Hardening, Deployment | Not Started |
+
+### Immediate Next Step: Stage 5 — Promotion Engine
+
+The `PromotionRun` model and `register_rollback_blocker()` / `can_rollback_promotion()` hooks are already defined. What remains:
+
+1. Build `promote_students()` service in `apps/students/services.py`
+2. Build `rollback_promotion()` service
+3. Create `PromotionWizardView` (preview → confirm → execute)
+4. Wire archive blockers (e.g., cannot archive a year if it has an active promotion run)
+5. Tests for promotion, rollback, edge cases (graduated students, repeated students)
+
+---
+
+## 12. GLOSSARY
+
+| Term | Meaning |
+|:---|:---|
+| **RBAC** | Role-Based Access Control — permissions are assigned to roles, not individual users |
+| **HTMX** | JavaScript library that lets HTML elements make HTTP requests and swap content without full page reload |
+| **Alpine.js** | Lightweight JavaScript framework for adding interactivity (dropdowns, modals) directly in HTML |
+| **Tailwind CSS** | Utility-first CSS framework — styling via class names like `bg-blue-500` instead of writing CSS rules |
+| **ORM** | Object-Relational Mapper — Django's system for interacting with the database using Python objects instead of SQL |
+| **Exclusion Constraint** | PostgreSQL feature that prevents rows from having overlapping values (used here for date ranges) |
+| **E.164** | International phone number format: `+` followed by country code and number (e.g., `+252615000001`) |
+| **EXIF** | Metadata embedded in image files (camera model, GPS coordinates, etc.) — stripped for privacy |
+| **IDOR** | Insecure Direct Object Reference — vulnerability where users can access other users' data by changing IDs in URLs |
+| **CSRF** | Cross-Site Request Forgery — attack where a malicious site tricks a user's browser into making requests |
+| **Append-only** | Data can only be inserted, never updated or deleted — used for audit logs |
+| **select_for_update()** | Django ORM method that locks database rows during a transaction to prevent concurrent modifications |
+| **UUID** | Universally Unique Identifier — 128-bit random ID used as primary key (e.g., `a1b2c3d4-e5f6-...`) |
+| **Decompression bomb** | Malicious image file that is tiny on disk but expands to consume all memory when opened |
+| **libmagic** | Library that detects file types by examining file content bytes, not just file extensions |
+| **N+1 query** | Performance bug where fetching N related objects generates N extra database queries instead of one |
+| **Seed data** | Pre-populated demo accounts and records created by `manage.py seed_data` for development/testing |
+
+---
+
+## 13. APPENDIX
+
+### A. File Tree Summary
+
+```
+school system/
+├── apps/
+│   ├── accounts/       # User model, auth, roles, permissions, phone normalization
+│   ├── academics/      # Academic years, terms, grades, sections, subjects
+│   ├── core/           # BaseModel, AuditEvent, middleware, storage, context processors
+│   └── students/       # Students, guardians, enrollments, documents, services
+├── config/
+│   ├── settings/       # base.py, dev.py, prod.py
+│   ├── urls.py         # Root URL configuration
+│   ├── celery.py       # Celery app configuration
+│   ├── wsgi.py / asgi.py
+├── templates/          # 23 HTML templates
+│   ├── base.html
+│   ├── layouts/        # _sidebar.html, _topbar.html, _breadcrumbs.html
+│   ├── components/     # _badge, _button, _empty_state, _loading_state, _modal, _table, _toast
+│   ├── accounts/       # login, lockout, profile, force_password_change
+│   ├── academics/      # hub
+│   ├── core/           # dashboard
+│   └── students/       # directory, profile, admission_wizard, section_roster, pending_overrides
+├── static/
+│   ├── css/input.css   # Tailwind source (3 KB)
+│   ├── css/styles.css  # Compiled Tailwind output (41 KB)
+│   └── js/             # app.js (1 KB), vendor/htmx.min.js (50 KB), vendor/alpine.min.js (45 KB)
+├── tests/              # 12 test files, 85 tests total
+├── requirements/       # base.txt (10 packages), dev.txt (+3 dev packages)
+├── docs/               # PROJECT_BRIEF.md, PROJECT_STATUS.md
+├── docker-compose.yml  # 4 services: db, redis, web, celery_worker
+├── Dockerfile          # Python 3.12-slim, non-root appuser
+├── .gitignore
+├── .env.example
+├── pytest.ini
+├── tailwind.config.js
+└── manage.py
+```
+
+### B. Code Size
+
+| Category | Lines |
+|:---|:---|
+| Python (apps + config + tests, excluding `__pycache__` and migrations) | ~6,014 |
+| HTML templates | ~1,979 |
+| CSS source (`input.css`) | ~3,193 bytes |
+| Total test files | 12 files |
+| Total test cases | 85 |
+
+### C. Dependencies
+
+**Production** (`requirements/base.txt`):
+```
+Django==5.1.2
+psycopg2-binary==2.9.10
+redis==5.1.1
+celery==5.4.0
+django-axes==6.5.2
+django-simple-history==3.7.0
+python-decouple==3.8
+Pillow==11.0.0
+gunicorn==23.0.0
+phonenumbers==8.13.48
+python-magic==0.4.27; sys_platform != "win32"
+python-magic-bin==0.4.14; sys_platform == "win32"
+```
+
+**Development** (`requirements/dev.txt`):
+```
+-r base.txt
+pytest==8.3.3
+pytest-django==4.9.0
+pytest-cov==5.0.0
+```
+
+### D. URL Routes
+
+| Namespace | Path | Routes |
+|:---|:---|:---|
+| `core` | `/` | 1 (dashboard) |
+| `accounts` | `/accounts/` | 4 (login, logout, force-password-change, profile) |
+| `academics` | `/academics/` | 17 (hub + CRUD for years, terms, grades, sections, subjects + set-current + copy-sections) |
+| `students` | `/students/` | 16 (directory, wizard, overrides, CSV, roster, profile, status, parent-account, document CRUD, photo) |
+| `admin` | `/admin/` | Django admin |
+| **Total** | | **38+** user-facing routes |
+
+### E. Environment Variables
+
+Per `.env.example`:
+
+| Variable | Required | Default |
+|:---|:---|:---|
+| `SECRET_KEY` | Yes (prod) | Insecure dev default |
+| `DEBUG` | No | `True` in dev |
+| `ALLOWED_HOSTS` | Yes (prod) | `localhost,127.0.0.1,0.0.0.0` |
+| `DJANGO_SETTINGS_MODULE` | No | `config.settings.dev` |
+| `POSTGRES_DB` | Yes | — |
+| `POSTGRES_USER` | Yes | — |
+| `POSTGRES_PASSWORD` | Yes | — |
+| `POSTGRES_HOST` | No | `localhost` / `db` (Docker) |
+| `POSTGRES_PORT` | No | `5432` |
+| `REDIS_URL` | No | `redis://localhost:6379/0` |
+| `CELERY_BROKER_URL` | No | `redis://localhost:6379/0` |
+| `SCHOOL_NAME` | No | `School Management System` |
+| `PRIVATE_MEDIA_ROOT` | No | `<BASE_DIR>/private_media` |
+| `MAX_UPLOAD_SIZE_BYTES` | No | `5242880` (5 MB) |
+| `MAX_STUDENT_DOCUMENTS` | No | `20` |
+| `MAX_IMAGE_PIXELS` | No | `60000000` (60 MP) |

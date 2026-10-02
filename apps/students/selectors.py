@@ -2,7 +2,7 @@ import operator
 from functools import reduce
 from django.db.models import Q
 from apps.accounts.permissions import RoleCode, user_has_any_role, get_user_role_codes
-from apps.students.models import Student, Guardian, StudentDocument
+from apps.students.models import Student, Guardian, StudentDocument, StudentStatus
 
 
 def students_visible_to(user):
@@ -20,7 +20,7 @@ def students_visible_to(user):
         q_list.append(Q(is_archived=False))
 
     if RoleCode.ACCOUNTANT in user_roles:
-        q_list.append(Q(is_archived=False, status__in=['ACTIVE', 'GRADUATED', 'WITHDRAWN']))
+        q_list.append(Q(is_archived=False) & ~Q(status=StudentStatus.APPLICANT))
 
     if RoleCode.PARENT in user_roles:
         # Verified relation path for Parent scope: student_guardians -> guardian -> user

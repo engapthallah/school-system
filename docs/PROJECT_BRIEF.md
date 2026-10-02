@@ -1,9 +1,9 @@
 # PROJECT BRIEF: School Management System
 
 - **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
-- **Document Version**: 1.3
+- **Document Version**: 1.4
 - **Last Updated**: 2026-10-02
-- **Current Phase**: Phase 0 Done, Phase 1 In Progress (Stages 1–4 Completed)
+- **Current Phase**: Phase 0 Done, Phase 1 In Progress (Stages 1–4 Completed, Hardening G1–G6 Applied)
 
 ---
 
@@ -197,6 +197,9 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | Applicant Seat Allocation Rule | Applicant students hold no seat in any section; enrollment occurs only upon admission confirmation or override approval. |
 | **2026-10-02** | Student Document & Photo Scoping Rules | Student documents are readable by Admin, Registrar, and Head Teacher, and writable strictly by Admin and Registrar. Student photo access follows `students_visible_to` scoping rules for all user roles. |
 | **2026-10-02** | Configurable School Name Default | System branding defaults to `SCHOOL_NAME` read from environment, defaulting to "School Management System" instead of hardcoded vendor name. |
+| **2026-10-02** | Platform-Conditional Magic Dependency | Pinned `python-magic` on POSIX/Linux (`sys_platform != "win32"`) and `python-magic-bin` on Windows (`sys_platform == "win32"`), with `libmagic1` system package installed in Docker runtime image. |
+| **2026-10-02** | Accountant Student Visibility Scoping | Accountant role sees basic identity and guardian contact information for all students with status != `APPLICANT` (including `SUSPENDED` and `TRANSFERRED` for fee arrears tracking in Phase 4), with medical alerts, internal notes, national ID numbers, and document access strictly blocked. |
+| **2026-10-02** | Standardized Virtual Environment (`.venv`) | Standardized virtual environment folder convention on `.venv` across all documentation and local run instructions. |
 
 ---
 
@@ -208,6 +211,7 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-01** | `1.1` | Resolved class structure (KG1-KG3, Grade 1-8, 35 target capacity) and confirmed no legacy import required. |
 | **2026-10-02** | `1.2` | Completed Part A Hardening (PostgreSQL enforcement, loopback Docker bindings, AuditEvent append-only logging, CapacityOverrideRequest workflow, DB draft admission wizard) and Part B Stage 4 (Private Storage Backend, document/photo validation and security, role-based download/upload/archive views, orphan cleanup tool, test suite). |
 | **2026-10-02** | `1.3` | Finalized Stage 4 Closure & Hardening: PostgreSQL append-only triggers on AuditEvent/AuthEvent, phone number E.164 normalization via phonenumbers library with Somali formats, 60 MP image limit & 1024px photo downscaling, private_media git exclusion & safe join path traversal protection, session update throttling, and brief/branding updates. |
+| **2026-10-02** | `1.4` | Additional Hardening Fixes G1–G6: Resolved python-magic / libmagic1 Docker dependencies with platform markers, verified db.sqlite3 never committed and removed from working tree, untracked and documented standalone Tailwind CLI build workflow, expanded Accountant student visibility to all non-APPLICANT statuses with strict field privacy protections, cleaned duplicate settings/README sections, standardized on `.venv`, and expanded test suite to 86 tests. |
 
 ---
 
