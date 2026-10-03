@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+{% load permissions %}
+
+{% block title %}Promotion Run Detail - {{ run.source_year.name }} to {{ run.target_year.name }} - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6" x-data="{ rollbackModalOpen: false, rollbackReason: '', submitting: false }">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'students:promotion_history' %}" class="hover:underline text-slate-300">Yearly Promotion</a>
+      <span>/</span>
+      <span class="text-indigo-400">Run Details</span>
+  </nav>
+
+  <!-- Header Card -->
+  <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-slate-900/60 p-6 rounded-2xl border border-slate-800 shadow-xl backdrop-blur-sm">
+    <div>
+      <div class="flex items-center gap-2">
+        {% if run.is_rolled_back %}
+        <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">
+          ROLLED BACK
+        </span>
+        {% else %}
+        <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+          COMPLETED RUN
+        </span>
+        {% endif %}
+        <span class="text-xs text-slate-400 font-mono">ID: {{ run.id|stringformat:"s"|slice:":8" }}...</span>
+      </div>
+      <h1 class="text-2xl font-bold text-white tracking-tight mt-1 flex items-center gap-2">
+        <span>{{ run.source_year.name }}</span>
+        <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+        <span>{{ run.target_year.name }}</span>
+      </h1>
+      <p class="text-xs text-slate-400 mt-0.5">
+        Executed by <span class="text-slate-200 font-semibold">{{ run.executed_by.get_full_name }}</span> on {{ run.executed_at|date:"M d, Y H:i:s" }}
+      </p>
+    </div>
+
+    <!-- Actions Bar -->
+    <div class="flex flex-wrap items-center gap-2.5">
+      <!-- Download CSV -->
+      <a href="{% url 'students:promotion_run_export_csv' run.id %}" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition">
+        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+        Download CSV
+      </a>
+
+      <!-- Set Target Year as Current (Rule 2.5) -->
+      {% if can_set_current %}
+      <form method="post" action="{% url 'students:promotion_run_set_current' run.id %}" onsubmit="return confirm('Set {{ run.target_year.name }} as the active current academic year?');">
+        {% csrf_token %}
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/30 transition">
+          Set {{ run.target_year.name }} as Current Year
+        </button>
+      </form>
+      {% elif run.target_year.is_current %}
+      <span class="px-3 py-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-xs font-semibold">
+        Current Academic Year
+      </span>
+      {% endif %}
+
+      <!-- Rollback Button (Admin only) -->
+      {% if is_admin and not run.is_rolled_back %}
+      <button @click="rollbackModalOpen = true"
+              {% if not can_rollback %}disabled title="Rollback blocked by dependencies or state conflicts"{% endif %}
+              class="px-4 py-2 rounded-xl bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 border border-rose-500/30 text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed">
+        Rollback Run
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Rollback Notice (if rolled back) -->
+  {% if run.is_rolled_back %}
+  <div class="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-2">
+    <div class="flex items-center gap-2 text-rose-400 font-bold text-xs uppercase tracking-wider">
+      <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+      This Run Was Rolled Back
+    </div>
+    <div class="text-xs text-slate-300">
+      Rolled back by <span class="font-semibold text-white">{{ run.rolled_back_by.get_full_name }}</span> on {{ run.rolled_back_at|date:"M d, Y H:i:s" }}.
+    </div>
+    <div class="text-xs text-rose-200 bg-rose-950/40 p-3 rounded-lg border border-rose-900/60 font-mono">
+      Reason: {{ run.rollback_reason }}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Rollback Blockers Notice (if rollback blocked) -->
+  {% if not can_rollback and not run.is_rolled_back and is_admin %}
+  <div class="p-4 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 space-y-1">
+    <div class="font-bold text-amber-400 uppercase tracking-wider text-[10px]">Rollback Unavailable</div>
+    <ul class="list-disc list-inside space-y-0.5 text-slate-400">
+      {% for blocker in rollback_blockers %}
+      <li>{{ blocker }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <!-- Counts Metrics -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-md text-center">
+      <div class="text-[10px] uppercase font-bold text-slate-400">Students Promoted</div>
+      <div class="text-2xl font-bold font-mono text-emerald-400 mt-1">{{ run.promoted_count }}</div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-md text-center">
+      <div class="text-[10px] uppercase font-bold text-slate-400">Students Repeated</div>
+      <div class="text-2xl font-bold font-mono text-amber-400 mt-1">{{ run.repeated_count }}</div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-md text-center">
+      <div class="text-[10px] uppercase font-bold text-slate-400">Students Graduated</div>
+      <div class="text-2xl font-bold font-mono text-purple-400 mt-1">{{ run.graduated_count }}</div>
+    </div>
+    <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 shadow-md text-center">
+      <div class="text-[10px] uppercase font-bold text-slate-400">Students Withdrawn</div>
+      <div class="text-2xl font-bold font-mono text-slate-400 mt-1">{{ run.withdrawn_count }}</div>
+    </div>
+  </div>
+
+  <!-- Search & Student Results Table -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+      <div>
+        <h2 class="text-base font-bold text-white">Student Promotion Records</h2>
+        <p class="text-xs text-slate-400">Detailed outcome and enrollment status history for every student in this run</p>
+      </div>
+
+      <form method="get" class="w-full sm:w-72">
+        <input type="text" name="q" value="{{ search }}" placeholder="Search name or admission #..."
+               class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500">
+      </form>
+    </div>
+
+    <!-- Desktop Results Table -->
+    <div class="hidden md:block overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="text-[10px] uppercase tracking-wider text-slate-400 bg-slate-800/60 border-b border-slate-700">
+          <tr>
+            <th class="py-3 px-4">Student</th>
+            <th class="py-3 px-4">Outcome</th>
+            <th class="py-3 px-4">Source Section</th>
+            <th class="py-3 px-4">Source Previous</th>
+            <th class="py-3 px-4">Target Section</th>
+            <th class="py-3 px-4">Target Status</th>
+            <th class="py-3 px-4">Student Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for item in page_obj %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-3 px-4">
+              <a href="{% url 'students:profile' item.student.id %}" target="_blank" class="font-bold text-white hover:underline hover:text-cyan-400 block">
+                {{ item.student.get_full_name }}
+              </a>
+              <span class="text-[11px] font-mono text-slate-400">#{{ item.student.admission_number|default:"Pending" }}</span>
+            </td>
+            <td class="py-3 px-4">
+              {% if item.outcome == 'PROMOTE' %}
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">PROMOTE</span>
+              {% elif item.outcome == 'REPEAT' %}
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">REPEAT</span>
+              {% elif item.outcome == 'GRADUATE' %}
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">GRADUATE</span>
+              {% else %}
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-slate-800 text-slate-300 border border-slate-700">WITHDRAW</span>
+              {% endif %}
+            </td>
+            <td class="py-3 px-4 text-slate-300">
+              {{ item.source_enrollment.section.grade_level.name }} - Sec {{ item.source_enrollment.section.name }}
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-400">
+              {{ item.source_previous_status }}
+            </td>
+            <td class="py-3 px-4 text-white font-medium">
+              {% if item.target_enrollment and item.target_enrollment.section %}
+                {{ item.target_enrollment.section.grade_level.name }} - Sec {{ item.target_enrollment.section.name }}
+              {% else %}
+                <span class="text-slate-500 italic">None</span>
+              {% endif %}
+            </td>
+            <td class="py-3 px-4 font-mono">
+              {% if item.target_enrollment %}
+                <span class="text-emerald-400">{{ item.target_enrollment.status }}</span>
+              {% else %}
+                <span class="text-slate-500">N/A</span>
+              {% endif %}
+            </td>
+            <td class="py-3 px-4">
+              <span class="text-slate-400">{{ item.student_previous_status }}</span>
+              <span class="text-cyan-400 mx-1">→</span>
+              <span class="font-bold text-white">{{ item.student_new_status }}</span>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="7" class="py-8 text-center text-xs text-slate-400">No student records found.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Mobile Cards -->
+    <div class="md:hidden divide-y divide-slate-800">
+      {% for item in page_obj %}
+      <div class="p-4 space-y-2 bg-slate-800/40">
+        <div class="flex justify-between items-start">
+          <div>
+            <span class="font-bold text-white text-sm block">{{ item.student.get_full_name }}</span>
+            <span class="text-[11px] font-mono text-slate-400">#{{ item.student.admission_number|default:"Pending" }}</span>
+          </div>
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-slate-800 text-slate-300 border border-slate-700">
+            {{ item.outcome }}
+          </span>
+        </div>
+        <div class="text-xs text-slate-300">
+          Source: {{ item.source_enrollment.section.grade_level.name }} Sec {{ item.source_enrollment.section.name }}
+        </div>
+        <div class="text-xs text-white">
+          Target: {% if item.target_enrollment %}{{ item.target_enrollment.section.grade_level.name }} Sec {{ item.target_enrollment.section.name }}{% else %}None{% endif %}
+        </div>
+        <div class="text-[11px] text-slate-400 pt-1 border-t border-slate-700/60">
+          Status: {{ item.student_previous_status }} → {{ item.student_new_status }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <!-- Pagination -->
+    {% if page_obj.has_other_pages %}
+    <div class="px-4 py-3 bg-slate-900/80 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+      <div>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
+      <div class="flex items-center gap-1">
+        {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}&q={{ search }}" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">‹ Prev</a>
+        {% endif %}
+        <span class="px-3 py-1 rounded bg-indigo-600 text-white font-bold">{{ page_obj.number }}</span>
+        {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}&q={{ search }}" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Next ›</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Rollback Modal (Admin Only) -->
+  {% if is_admin and not run.is_rolled_back %}
+  <div x-show="rollbackModalOpen"
+       x-transition:enter="transition-opacity ease-linear duration-200"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       x-transition:leave="transition-opacity ease-linear duration-200"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+       style="display: none;">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 sm:p-8 space-y-6 shadow-2xl"
+         @click.away="rollbackModalOpen = false">
+
+      <div class="flex items-start gap-4">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center justify-center flex-shrink-0">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+        </div>
+        <div>
+          <h3 class="text-lg font-bold text-white">Confirm Promotion Rollback</h3>
+          <p class="text-xs text-slate-400 mt-0.5">This action will reverse all enrollments and student statuses created by this run.</p>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-slate-300 space-y-2">
+        <p class="font-semibold text-white">What will happen:</p>
+        <ul class="list-disc list-inside space-y-1 text-slate-300">
+          <li>Source enrollments will be reopened to their previous status and end date.</li>
+          <li>Target enrollments will be set to <span class="font-bold text-rose-400">CANCELLED</span> (not deleted).</li>
+          <li>Graduated and withdrawn students will be restored to <span class="font-bold text-emerald-400">ACTIVE</span>.</li>
+          <li>The run will be marked <span class="font-bold text-rose-400">ROLLED_BACK</span>.</li>
+          <li>The year pair can be promoted again in the future.</li>
+        </ul>
+      </div>
+
+      <form method="post" action="{% url 'students:promotion_run_rollback' run.id %}" @submit="submitting = true" class="space-y-4">
+        {% csrf_token %}
+        <div class="space-y-2">
+          <label class="block text-xs font-bold text-slate-300">
+            Rollback Reason (Strictly Required):
+          </label>
+          <textarea name="rollback_reason" x-model="rollbackReason" rows="3" required
+                    placeholder="Describe why this promotion run is being reversed..."
+                    class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+          <button type="button" @click="rollbackModalOpen = false" class="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white transition">
+            Cancel
+          </button>
+          <button type="submit"
+                  :disabled="rollbackReason.trim().length < 5 || submitting"
+                  class="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg shadow-rose-600/30 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span x-show="!submitting">Confirm and Roll Back</span>
+            <span x-show="submitting">Rolling Back...</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

@@ -16,10 +16,19 @@ class RoleCode:
     ]
 
 
+class PermissionCode:
+    VIEW_PROMOTION_HISTORY = 'view_promotion_history'
+    MANAGE_PROMOTION = 'manage_promotion'
+    EXECUTE_PROMOTION = 'execute_promotion'
+    ROLLBACK_PROMOTION = 'rollback_promotion'
+    SET_CURRENT_ACADEMIC_YEAR = 'set_current_academic_year'
+
+
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
     RoleCode.HEAD_TEACHER: [
-        'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students'
+        'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students',
+        'view_promotion_history', 'manage_promotion', 'execute_promotion', 'set_current_academic_year',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles'
@@ -28,7 +37,8 @@ ROLE_PERMISSIONS = {
         'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'
     ],
     RoleCode.REGISTRAR: [
-        'view_dashboard', 'view_academics', 'manage_students', 'view_students', 'manage_guardians', 'view_guardians', 'manage_enrollments'
+        'view_dashboard', 'view_academics', 'manage_students', 'view_students', 'manage_guardians', 'view_guardians', 'manage_enrollments',
+        'view_promotion_history',
     ],
     RoleCode.PARENT: [
         'view_dashboard', 'view_child_records', 'view_child_attendance', 'pay_fees'

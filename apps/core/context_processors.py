@@ -51,6 +51,15 @@ def site_context(request):
             'icon': 'academics',
         })
 
+    # 5. Promotion (Admin, Head Teacher, Registrar driven by central permission mapping)
+    from apps.accounts.permissions import user_has_permission
+    if user_has_permission(user, 'view_promotion_history'):
+        nav_items.append({
+            'title': 'Promotion',
+            'url_name': 'students:promotion_history',
+            'icon': 'promotion',
+        })
+
     return {
         'SCHOOL_NAME': school_name,
         'sidebar_nav_items': nav_items,

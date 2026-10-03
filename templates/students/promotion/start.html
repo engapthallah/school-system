@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{% block title %}Start Yearly Promotion - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'students:promotion_history' %}" class="hover:underline text-slate-300">Yearly Promotion</a>
+      <span>/</span>
+      <span class="text-indigo-400">Step 1: Select Academic Years</span>
+  </nav>
+
+  <!-- Step Progress Indicator -->
+  <div class="flex items-center justify-between px-6 py-4 bg-slate-900/60 border border-slate-800 rounded-2xl">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-full bg-cyan-600 text-white font-bold flex items-center justify-center text-sm shadow-lg shadow-cyan-600/30">1</div>
+      <div>
+        <div class="text-xs font-bold uppercase tracking-wider text-cyan-400">Step 1</div>
+        <div class="text-sm font-semibold text-white">Select Academic Years</div>
+      </div>
+    </div>
+    <div class="h-0.5 w-16 bg-slate-800 hidden sm:block"></div>
+    <div class="flex items-center gap-3 opacity-40">
+      <div class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 font-bold flex items-center justify-center text-sm border border-slate-700">2</div>
+      <div class="hidden sm:block">
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-400">Step 2</div>
+        <div class="text-sm font-semibold text-slate-300">Preview & Adjust Draft</div>
+      </div>
+    </div>
+    <div class="h-0.5 w-16 bg-slate-800 hidden sm:block"></div>
+    <div class="flex items-center gap-3 opacity-40">
+      <div class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 font-bold flex items-center justify-center text-sm border border-slate-700">3</div>
+      <div class="hidden sm:block">
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-400">Step 3</div>
+        <div class="text-sm font-semibold text-slate-300">Confirm & Execute</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Form Card -->
+  <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6">
+    <div>
+      <h1 class="text-xl font-bold text-white tracking-tight">Initiate Yearly Promotion Plan</h1>
+      <p class="text-xs text-slate-400 mt-1">
+        Select the source academic year (the year ending) and target academic year (the upcoming year).
+        The system will evaluate student eligibility and calculate deterministic section allocations.
+      </p>
+    </div>
+
+    <form method="post" action="{% url 'students:promotion_start' %}" class="space-y-6">
+      {% csrf_token %}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <!-- Source Year -->
+        <div class="space-y-2">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300">
+            Source Academic Year (Current / Ending)
+          </label>
+          <select name="source_year" id="source_year"
+                  class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition"
+                  hx-get="{% url 'students:promotion_check_years' %}"
+                  hx-target="#year-check-container"
+                  hx-include="#target_year"
+                  hx-trigger="change">
+            <option value="">-- Choose Source Year --</option>
+            {% for y in active_years %}
+            <option value="{{ y.id }}" {% if selected_source == y.id|stringformat:"s" or y.is_current %}selected{% endif %}>
+              {{ y.name }} ({{ y.start_date|date:"Y-m-d" }} to {{ y.end_date|date:"Y-m-d" }}){% if y.is_current %} [Current]{% endif %}
+            </option>
+            {% endfor %}
+          </select>
+          <p class="text-[11px] text-slate-500">Students with active enrollments in this year will be evaluated.</p>
+        </div>
+
+        <!-- Target Year -->
+        <div class="space-y-2">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300">
+            Target Academic Year (Upcoming)
+          </label>
+          <select name="target_year" id="target_year"
+                  class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition"
+                  hx-get="{% url 'students:promotion_check_years' %}"
+                  hx-target="#year-check-container"
+                  hx-include="#source_year"
+                  hx-trigger="change">
+            <option value="">-- Choose Target Year --</option>
+            {% for y in active_years %}
+            <option value="{{ y.id }}" {% if selected_target == y.id|stringformat:"s" %}selected{% endif %}>
+              {{ y.name }} ({{ y.start_date|date:"Y-m-d" }} to {{ y.end_date|date:"Y-m-d" }})
+            </option>
+            {% endfor %}
+          </select>
+          <p class="text-[11px] text-slate-500">Target year must start strictly after source year ends.</p>
+        </div>
+      </div>
+
+      <!-- Live HTMX Year Check Container -->
+      <div id="year-check-container"
+           hx-get="{% url 'students:promotion_check_years' %}"
+           hx-trigger="load"
+           hx-include="#source_year, #target_year">
+        <div class="p-4 rounded-xl bg-slate-800/40 border border-slate-700/60 text-xs text-slate-400">
+          Select both academic years above to preview student eligibility.
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="flex items-center justify-between pt-4 border-t border-slate-800">
+        <a href="{% url 'students:promotion_history' %}" class="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition">
+          ← Cancel and Return
+        </a>
+        <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-cyan-600/30 transition duration-150">
+          Generate Promotion Draft →
+        </button>
+      </div>
+    </form>
+  </div>
+
+</div>
+{% endblock %}

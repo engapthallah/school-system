@@ -1,0 +1,45 @@
+{% if is_valid %}
+<div class="p-5 rounded-xl bg-slate-800/80 border border-cyan-500/30 space-y-3">
+  <div class="flex items-center justify-between">
+    <div class="flex items-center gap-2 text-cyan-400 font-semibold text-xs uppercase tracking-wider">
+      <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+      Valid Academic Year Transition
+    </div>
+    {% if existing_draft %}
+    <span class="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+      Existing Open Draft Found
+    </span>
+    {% endif %}
+  </div>
+
+  <div class="grid grid-cols-2 gap-4 pt-1">
+    <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-700/50">
+      <div class="text-[10px] text-slate-400 uppercase font-medium">Eligible Students</div>
+      <div class="text-xl font-bold font-mono text-emerald-400">{{ eligible_count }}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">Active students with single enrollment ready for promotion</div>
+    </div>
+    <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-700/50">
+      <div class="text-[10px] text-slate-400 uppercase font-medium">Excluded Students</div>
+      <div class="text-xl font-bold font-mono text-slate-300">{{ excluded_count }}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">Withdrawn, already enrolled in target, or ineligible</div>
+    </div>
+  </div>
+
+  {% if existing_draft %}
+  <div class="flex items-center justify-between p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+    <span>An active draft is already saved for this year pair. Submitting will open the existing draft.</span>
+    <a href="{% url 'students:promotion_draft_preview' existing_draft.id %}" class="underline font-bold text-amber-200 hover:text-white ml-2 whitespace-nowrap">
+      Open Draft Directly →
+    </a>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
+  <svg class="w-4 h-4 text-rose-400 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+  <div>
+    <div class="font-bold uppercase tracking-wider text-[10px] text-rose-400">Year Configuration Rule</div>
+    <div class="mt-0.5">{{ message }}</div>
+  </div>
+</div>
+{% endif %}

@@ -1,0 +1,195 @@
+<!-- Filter Toolbar -->
+<div class="p-4 bg-slate-900/80 border-b border-slate-800 space-y-4">
+  <form method="get" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+    <!-- Grade Filter -->
+    <div>
+      <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Source Grade</label>
+      <select name="grade_id" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+        <option value="">All Grades</option>
+        {% for g in all_grades %}
+        <option value="{{ g.id }}" {% if grade_id == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <!-- Outcome Filter -->
+    <div>
+      <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Outcome</label>
+      <select name="outcome" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+        <option value="">All Outcomes</option>
+        <option value="PROMOTE" {% if outcome == 'PROMOTE' %}selected{% endif %}>Promote</option>
+        <option value="REPEAT" {% if outcome == 'REPEAT' %}selected{% endif %}>Repeat</option>
+        <option value="GRADUATE" {% if outcome == 'GRADUATE' %}selected{% endif %}>Graduate</option>
+        <option value="WITHDRAW" {% if outcome == 'WITHDRAW' %}selected{% endif %}>Withdraw</option>
+      </select>
+    </div>
+
+    <!-- Search -->
+    <div class="sm:col-span-2">
+      <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Search Student</label>
+      <input type="text" name="q" value="{{ search }}" placeholder="Search name or admission #..."
+             class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500">
+    </div>
+
+    <!-- Checkboxes -->
+    <div class="flex items-center gap-4 lg:col-span-2 pt-4">
+      <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <input type="checkbox" name="flagged_only" value="1" {% if flagged_only %}checked{% endif %}
+               class="rounded bg-slate-800 border-slate-700 text-rose-500">
+        <span>Flagged Only</span>
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <input type="checkbox" name="overrides_only" value="1" {% if overrides_only %}checked{% endif %}
+               class="rounded bg-slate-800 border-slate-700 text-indigo-500">
+        <span>Overrides Only</span>
+      </label>
+      <button type="submit" class="ml-auto px-4 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg text-xs font-semibold">
+        Apply Filters
+      </button>
+    </div>
+  </form>
+
+  <!-- Bulk Action Bar -->
+  <form method="post" action="{% url 'students:promotion_draft_bulk_assign' draft.id %}" id="bulk-assign-form" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
+    {% csrf_token %}
+    <div class="flex items-center gap-2">
+      <span class="text-xs text-slate-400 font-medium">Selected Students Action:</span>
+      <select name="target_section" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white">
+        <option value="">-- Choose Target Section --</option>
+        {% for sec in target_sections %}
+        <option value="{{ sec.id }}">{{ sec.grade_level.name }} - {{ sec.name }} (Cap: {{ sec.capacity }})</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="px-3 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-semibold shadow transition">
+        Move Selected to Section
+      </button>
+    </div>
+    <div class="text-xs text-slate-400 font-mono">
+      Showing {{ page_obj.start_index }}-{{ page_obj.end_index }} of {{ page_obj.paginator.count }}
+    </div>
+  </form>
+</div>
+
+<!-- Desktop Table -->
+<div class="hidden md:block overflow-x-auto">
+  <table class="w-full text-left text-sm">
+    <thead class="text-[11px] uppercase tracking-wider text-slate-400 bg-slate-800/60 border-b border-slate-700">
+      <tr>
+        <th class="py-3 px-3 text-center w-8">
+          <input type="checkbox" id="select-all-students" class="rounded bg-slate-900 border-slate-700 text-cyan-600"
+                 onclick="document.querySelectorAll('.student-select-cb').forEach(cb => cb.checked = this.checked)">
+        </th>
+        <th class="py-3 px-3">Student</th>
+        <th class="py-3 px-3">Current Grade</th>
+        <th class="py-3 px-3">Proposed Outcome</th>
+        <th class="py-3 px-3">Target Section</th>
+        <th class="py-3 px-3">Override Reason</th>
+        <th class="py-3 px-3">Status</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-800">
+      {% for item in page_obj %}
+        {% include "students/promotion/partials/_draft_item_row.html" %}
+      {% empty %}
+      <tr>
+        <td colspan="7" class="py-8 text-center text-xs text-slate-400">
+          No students match the selected filter criteria.
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Mobile Cards -->
+<div class="md:hidden divide-y divide-slate-800">
+  {% for item in page_obj %}
+  <div class="p-4 space-y-3 bg-slate-800/40 {% if item.flag != 'NONE' %}border-l-4 border-rose-500{% endif %}">
+    <div class="flex justify-between items-start">
+      <div>
+        <span class="font-bold text-white text-sm block">{{ item.student.get_full_name }}</span>
+        <span class="text-[11px] font-mono text-slate-400">#{{ item.student.admission_number|default:"Pending" }} • {{ item.source_enrollment.section.grade_level.name }} Sec {{ item.source_enrollment.section.name }}</span>
+      </div>
+      <div>
+        {% if item.flag == 'NONE' %}
+          <span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Ready</span>
+        {% else %}
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">{{ item.flag }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <form method="post" action="{% url 'students:promotion_draft_item_update' draft.id item.student.id %}" class="space-y-2">
+      {% csrf_token %}
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] text-slate-400 uppercase">Outcome</label>
+          <select name="outcome" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white">
+            {% if item.source_enrollment.section.grade_level.is_final_level %}
+              <option value="GRADUATE" {% if item.outcome == 'GRADUATE' %}selected{% endif %}>GRADUATE</option>
+              <option value="REPEAT" {% if item.outcome == 'REPEAT' %}selected{% endif %}>REPEAT</option>
+              <option value="WITHDRAW" {% if item.outcome == 'WITHDRAW' %}selected{% endif %}>WITHDRAW</option>
+            {% else %}
+              <option value="PROMOTE" {% if item.outcome == 'PROMOTE' %}selected{% endif %}>PROMOTE</option>
+              <option value="REPEAT" {% if item.outcome == 'REPEAT' %}selected{% endif %}>REPEAT</option>
+              <option value="WITHDRAW" {% if item.outcome == 'WITHDRAW' %}selected{% endif %}>WITHDRAW</option>
+            {% endif %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-[10px] text-slate-400 uppercase">Target Section</label>
+          <select name="target_section" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white">
+            <option value="">-- None --</option>
+            {% for sec in target_sections %}
+            <option value="{{ sec.id }}" {% if item.target_section_id == sec.id %}selected{% endif %}>{{ sec.grade_level.name }} - {{ sec.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div>
+        <input type="text" name="override_reason" value="{{ item.override_reason|default:'' }}"
+               placeholder="Reason for change..."
+               class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white placeholder-slate-500">
+      </div>
+      <div class="flex justify-between items-center pt-1">
+        {% if item.is_manual_override %}
+        <span class="text-[9px] font-bold text-indigo-400">MANUAL OVERRIDE</span>
+        {% else %}
+        <span></span>
+        {% endif %}
+        <button type="submit" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 text-white rounded text-xs font-semibold">
+          Save Item
+        </button>
+      </div>
+    </form>
+  </div>
+  {% empty %}
+  <div class="p-6 text-center text-xs text-slate-400">No students match filter criteria.</div>
+  {% endfor %}
+</div>
+
+<!-- Pagination Controls -->
+{% if page_obj.has_other_pages %}
+<div class="px-4 py-3 bg-slate-900/60 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+  <div>
+    Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+  </div>
+  <div class="flex items-center gap-1">
+    {% if page_obj.has_previous %}
+      <a href="?page=1&grade_id={{ grade_id }}&outcome={{ outcome }}&flagged_only={{ flagged_only|yesno:'1,' }}&overrides_only={{ overrides_only|yesno:'1,' }}&q={{ search }}"
+         class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">« First</a>
+      <a href="?page={{ page_obj.previous_page_number }}&grade_id={{ grade_id }}&outcome={{ outcome }}&flagged_only={{ flagged_only|yesno:'1,' }}&overrides_only={{ overrides_only|yesno:'1,' }}&q={{ search }}"
+         class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">‹ Prev</a>
+    {% endif %}
+
+    <span class="px-3 py-1 rounded bg-indigo-600 text-white font-bold">{{ page_obj.number }}</span>
+
+    {% if page_obj.has_next %}
+      <a href="?page={{ page_obj.next_page_number }}&grade_id={{ grade_id }}&outcome={{ outcome }}&flagged_only={{ flagged_only|yesno:'1,' }}&overrides_only={{ overrides_only|yesno:'1,' }}&q={{ search }}"
+         class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Next ›</a>
+      <a href="?page={{ page_obj.paginator.num_pages }}&grade_id={{ grade_id }}&outcome={{ outcome }}&flagged_only={{ flagged_only|yesno:'1,' }}&overrides_only={{ overrides_only|yesno:'1,' }}&q={{ search }}"
+         class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Last »</a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

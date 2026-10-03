@@ -1,0 +1,109 @@
+<tr id="item-row-{{ item.student.id }}" class="hover:bg-slate-800/40 transition border-b border-slate-800 text-xs {% if item.flag != 'NONE' %}bg-rose-950/10{% endif %}">
+  <!-- Checkbox for Bulk Selection -->
+  <td class="py-3 px-3 text-center">
+    <input type="checkbox" name="selected_students" value="{{ item.student.id }}"
+           class="student-select-cb rounded bg-slate-900 border-slate-700 text-cyan-600 focus:ring-cyan-500">
+  </td>
+
+  <!-- Student Name & Admission Number -->
+  <td class="py-3 px-3">
+    <div class="font-bold text-white leading-tight">
+      <a href="{% url 'students:profile' item.student.id %}" target="_blank" class="hover:underline hover:text-cyan-400">
+        {{ item.student.get_full_name }}
+      </a>
+    </div>
+    <div class="text-[11px] font-mono text-slate-400 mt-0.5">
+      {{ item.student.admission_number|default:"Pending" }}
+    </div>
+  </td>
+
+  <!-- Source Grade & Section -->
+  <td class="py-3 px-3">
+    <span class="font-medium text-slate-200 block">{{ item.source_enrollment.section.grade_level.name }}</span>
+    <span class="text-[11px] text-slate-400">Sec {{ item.source_enrollment.section.name }}</span>
+  </td>
+
+  <!-- Proposed Outcome -->
+  <td class="py-3 px-3">
+    <select name="outcome"
+            id="outcome-{{ item.student.id }}"
+            class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
+            hx-post="{% url 'students:promotion_draft_item_update' draft.id item.student.id %}"
+            hx-target="#item-row-{{ item.student.id }}"
+            hx-swap="outerHTML"
+            hx-include="#item-row-{{ item.student.id }} input, #item-row-{{ item.student.id }} select">
+      {% if item.source_enrollment.section.grade_level.is_final_level %}
+        <option value="GRADUATE" {% if item.outcome == 'GRADUATE' %}selected{% endif %}>GRADUATE (Final Level)</option>
+        <option value="REPEAT" {% if item.outcome == 'REPEAT' %}selected{% endif %}>REPEAT (Grade {{ item.source_enrollment.section.grade_level.name }})</option>
+        <option value="WITHDRAW" {% if item.outcome == 'WITHDRAW' %}selected{% endif %}>WITHDRAW</option>
+      {% else %}
+        <option value="PROMOTE" {% if item.outcome == 'PROMOTE' %}selected{% endif %}>PROMOTE (Next Grade)</option>
+        <option value="REPEAT" {% if item.outcome == 'REPEAT' %}selected{% endif %}>REPEAT (Same Grade)</option>
+        <option value="WITHDRAW" {% if item.outcome == 'WITHDRAW' %}selected{% endif %}>WITHDRAW</option>
+      {% endif %}
+    </select>
+  </td>
+
+  <!-- Target Section -->
+  <td class="py-3 px-3">
+    {% if item.outcome == 'GRADUATE' or item.outcome == 'WITHDRAW' %}
+      <span class="text-slate-500 italic text-[11px]">N/A (No target enrollment)</span>
+    {% else %}
+      <select name="target_section"
+              id="target-section-{{ item.student.id }}"
+              class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
+              hx-post="{% url 'students:promotion_draft_item_update' draft.id item.student.id %}"
+              hx-target="#item-row-{{ item.student.id }}"
+              hx-swap="outerHTML"
+              hx-include="#item-row-{{ item.student.id }} input, #item-row-{{ item.student.id }} select">
+        <option value="">-- No Section Assigned --</option>
+        {% for sec in target_sections %}
+          <option value="{{ sec.id }}" {% if item.target_section_id == sec.id %}selected{% endif %}>
+            {{ sec.grade_level.name }} - {{ sec.name }} (Cap: {{ sec.capacity }})
+          </option>
+        {% endfor %}
+      </select>
+    {% endif %}
+  </td>
+
+  <!-- Reason & Overrides -->
+  <td class="py-3 px-3 min-w-[180px]">
+    <div class="space-y-1">
+      <input type="text" name="override_reason" value="{{ item.override_reason|default:'' }}"
+             placeholder="{% if item.outcome == 'WITHDRAW' %}Reason mandatory for withdraw{% else %}Optional override reason{% endif %}"
+             class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+             hx-post="{% url 'students:promotion_draft_item_update' draft.id item.student.id %}"
+             hx-trigger="blur"
+             hx-target="#item-row-{{ item.student.id }}"
+             hx-swap="outerHTML"
+             hx-include="#item-row-{{ item.student.id }} input, #item-row-{{ item.student.id }} select">
+      {% if item.is_manual_override %}
+      <span class="inline-block px-1.5 py-0.2 text-[9px] font-bold bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
+        MANUAL OVERRIDE
+      </span>
+      {% endif %}
+    </div>
+  </td>
+
+  <!-- Status Flag -->
+  <td class="py-3 px-3">
+    {% if item.flag == 'NONE' %}
+      <span class="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+        Ready
+      </span>
+    {% elif item.flag == 'OVERFLOW' %}
+      <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+        OVERFLOW
+      </span>
+    {% elif item.flag == 'NO_SECTION_FOR_GRADE' %}
+      <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+        NO SECTION
+      </span>
+    {% else %}
+      <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+        INVALID
+      </span>
+    {% endif %}
+  </td>
+</tr>
