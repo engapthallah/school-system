@@ -172,3 +172,26 @@ def scan_upload(content):
     if scan_res:
         raise ValidationError("File upload rejected: Antivirus threat detected.")
 ```
+
+---
+
+## 7. Append-Only Audit Logging & Database Roles
+
+### Append-Only Triggers (`AuditEvent` & `AuthEvent`)
+Migration `core.0002_append_only_triggers` installs `BEFORE UPDATE OR DELETE` PostgreSQL triggers on `core_auditevent` and `accounts_authevent`. Any attempt to mutate or delete audit log rows raises an SQL exception (`Audit log rows cannot be updated/deleted`).
+
+### Operational Realities & Limitations of Database Triggers
+- **Table-Wide & Persistent**: Triggers cannot be toggled "per-session". Disabling or modifying triggers (`ALTER TABLE ... DISABLE TRIGGER`) is table-wide, persistent until re-enabled, and requires the table owner or a PostgreSQL superuser.
+- **TRUNCATE & Superuser Exemption**: Triggers do **NOT** intercept `TRUNCATE TABLE`, nor do they restrict PostgreSQL superusers or table owners with direct DDL privileges.
+- **Development Environment Context**: In Docker local development, the default `POSTGRES_USER` (`postgres`) is a superuser. Development environments therefore have no privilege boundaries preventing superuser tampering or TRUNCATE operations.
+
+### Production Role Separation (`school_owner` vs `school_app`)
+For true defense-in-depth in production environments, least-privilege database roles must be enforced:
+- **`school_owner`**: Schema owner role (`NOSUPERUSER NOCREATEDB NOCREATEROLE`) used exclusively to execute DDL migrations (`python manage.py migrate`).
+- **`school_app`**: Restricted application runtime role used by web workers (Gunicorn) and Celery workers:
+  - Has `SELECT`, `INSERT`, `UPDATE`, `DELETE` on regular domain tables.
+  - Has `USAGE, SELECT` on sequences.
+  - Explicitly denied `TRUNCATE` across all tables.
+  - Explicitly denied `UPDATE` and `DELETE` on `core_auditevent` and `accounts_authevent` (`SELECT` and `INSERT` only).
+- **Two Credential Sets**: Implementing this requires configuring Django with two database credential sets (deployment migrations vs runtime). This is scheduled as a **Phase 6 deployment hardening task**; do not split credentials during active development.
+- **Production Template**: An untested reference script is available at [`docs/ops/db_roles.sql`](file:///docs/ops/db_roles.sql).

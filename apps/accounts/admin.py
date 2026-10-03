@@ -28,6 +28,18 @@ class UserAdmin(BaseUserAdmin, SimpleHistoryAdmin):
         return ", ".join([role.name for role in obj.roles.all()])
     get_roles.short_description = 'Roles'
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        if request is None:
+            return {}
+        actions = super().get_actions(request)
+        if 'delete_selected' in actions:
+            del actions['delete_selected']
+        return actions
+
+
 
 @admin.register(UserProfile)
 class UserProfileAdmin(SimpleHistoryAdmin):

@@ -141,7 +141,7 @@ class AuthEvent(models.Model):
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='auth_events')
+    user = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True, related_name='auth_events')
     username_or_phone_attempted = models.CharField(max_length=255, blank=True, default='')
     event_type = models.CharField(max_length=50, choices=EVENT_TYPE_CHOICES, db_index=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)

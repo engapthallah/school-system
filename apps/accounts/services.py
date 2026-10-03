@@ -79,3 +79,22 @@ def update_user_profile(user, profile_data):
             setattr(profile, field, value)
     profile.save()
     return profile
+
+
+@transaction.atomic
+def deactivate_user(user, actor=None, reason='', request=None):
+    """Business service to deactivate a user account without deleting audit records."""
+    user.is_active = False
+    user.save(update_fields=['is_active'])
+
+    from apps.core.services import record_audit_event
+    record_audit_event(
+        request=request,
+        event_type='USER_DEACTIVATED',
+        actor=actor,
+        object_type='User',
+        object_id=str(user.id),
+        metadata={'reason': reason, 'phone_number': user.phone_number}
+    )
+    return user
+

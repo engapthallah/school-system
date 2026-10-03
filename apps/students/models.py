@@ -96,7 +96,7 @@ class StudentStatusChange(BaseModel):
     old_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES)
     new_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES)
     reason = models.TextField(blank=True, default='')
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -193,7 +193,7 @@ class Enrollment(BaseModel):
     capacity_override_reason = models.TextField(blank=True, default='')
     capacity_override_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name='capacity_overrides'
@@ -232,10 +232,10 @@ class CapacityOverrideRequest(BaseModel):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='capacity_override_requests')
     section = models.ForeignKey('academics.Section', on_delete=models.CASCADE, related_name='capacity_override_requests')
     academic_year = models.ForeignKey('academics.AcademicYear', on_delete=models.CASCADE, related_name='capacity_override_requests')
-    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='requested_capacity_overrides')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='requested_capacity_overrides')
     reason = models.TextField()
     status = models.CharField(max_length=20, choices=CapacityOverrideStatus.CHOICES, default=CapacityOverrideStatus.PENDING, db_index=True)
-    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='decided_capacity_overrides')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='decided_capacity_overrides')
     decision_note = models.TextField(blank=True, default='')
 
     class Meta:
@@ -262,7 +262,7 @@ class StudentDocument(BaseModel):
     sha256 = models.CharField(max_length=64, blank=True, default='')
     detected_content_type = models.CharField(max_length=100, blank=True, default='')
     is_archived = models.BooleanField(default=False, db_index=True)
-    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -277,7 +277,7 @@ class PromotionRun(BaseModel):
     """Audit log of yearly student promotions."""
     source_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='promotion_source_runs')
     target_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='promotion_target_runs')
-    executed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    executed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     executed_at = models.DateTimeField(auto_now_add=True)
     summary = models.JSONField(default=dict, blank=True)
     is_rolled_back = models.BooleanField(default=False)

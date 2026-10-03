@@ -22,7 +22,7 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **119 automated tests, all passing** (verified below)
+- **125 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
@@ -215,7 +215,8 @@ Plus all Django/third-party migrations (admin, auth, axes, contenttypes, session
 | Control | Implementation | Verification |
 |:---|:---|:---|
 | **PostgreSQL-only** | `base.py` line 80–82 raises `ImproperlyConfigured` if `POSTGRES_DB` or `POSTGRES_USER` missing | `conftest.py` `guard_postgresql_only` fixture aborts if `connection.vendor != "postgresql"` |
-| **Append-only audit tables** | `0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent` | Test `test_append_only_audit_trigger_blocks_update_delete_and_raw_sql` passes |
+| **Append-only audit tables** | `0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent`. **Operational reality:** Triggers are table-wide and persistent (cannot be disabled per-session; disabling requires table owner or superuser). Triggers do **NOT** stop `TRUNCATE`, nor do they prevent actions by the table owner or superusers. In local Docker dev, `POSTGRES_USER` is a superuser (no dev protection). Full protection requires production DB role separation (`school_owner` vs `school_app`, template in `docs/ops/db_roles.sql`) | Test `test_append_only_audit_trigger_blocks_update_delete_and_raw_sql` passes |
+| **Audit user FK protection** | Foreign keys on audit and action records (`AuditEvent.actor`, `AuthEvent.user`, `StudentStatusChange.actor`, `CapacityOverrideRequest`, `Enrollment.capacity_override_by`, `StudentDocument.uploaded_by`, `PromotionRun.executed_by`) set to `on_delete=PROTECT`; users are deactivated via `deactivate_user()`, never deleted; `UserAdmin` removes delete permission and `delete_selected` action | Tests in `test_audit_protection.py` verify instance & queryset delete rejection and admin restrictions |
 | **Django-level append-only** | `AuditEvent.save()` raises `PermissionError` on update; `AuditEvent.delete()` raises `PermissionError` | Same model file `apps/core/models.py` lines 54–60 |
 | **Production fail-fast** | `prod.py` raises `ImproperlyConfigured` if `SECRET_KEY` is missing/insecure or `ALLOWED_HOSTS` is empty | Test `test_production_settings_fails_without_secret_key` passes |
 | **Seed command guard** | `seed_data` refuses to run when `DEBUG=False` | Test `test_seed_data_refuses_when_debug_false` passes |
@@ -347,7 +348,8 @@ tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 | `test_ui_polish.py` | 5 | Sidebar, breadcrumbs, empty states, table columns, school name |
 | `test_concurrency.py` | 2 | Concurrent enrollment, concurrent admission numbers |
 | `test_upload_safety.py` | 30 | Resolved-path containment (sibling prefix, `..`, absolute, symlink, NUL), serve/delete call sites, explicit image pixel limit |
-| **Total** | **119** | |
+| `test_audit_protection.py` | 6 | User FK PROTECT on audit/action logs, user deactivation service, UserAdmin delete removal, migration ordering |
+| **Total** | **125** | |
 
 ### What Is NOT Tested
 
