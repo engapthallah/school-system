@@ -1,16 +1,16 @@
 # PROJECT STATUS REPORT
 
-- **Generated**: 2026-10-02
+- **Generated**: 2026-10-04
 - **Repository**: `c:\Users\Aptha\Desktop\school system`
 - **Branch**: `main` (single branch, no feature branches open)
 - **Git status**: Clean — `git status --short` returns empty output
-- **Working tree verified at**: 2026-10-02T22:50 EAT
+- **Working tree verified at**: 2026-10-04T02:05 EAT
 
 ---
 
 ## 1. EXECUTIVE SUMMARY
 
-This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 1, Stages 1–4 complete; Stage 5 (Promotion Engine) not started**.
+This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 1 Complete (Stages 1–5 Complete)**.
 
 ### What exists and works today
 
@@ -18,15 +18,15 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Academic structure: academic years, terms, grade levels (KG1–Grade 8), sections, subjects — with PostgreSQL exclusion constraints preventing date overlaps
 - Student admissions: multi-step wizard, guardian linking, capacity-checked enrollment, admission-number generator
 - Student documents and photos: private off-web-root storage, file-type verification, EXIF stripping, per-student limits
+- Yearly promotion engine (Stage 5): eligibility calculation with exclusion reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option (`--promotion-demo`)
 - Append-only audit logging at both Django and PostgreSQL trigger levels
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **125 automated tests, all passing** (verified below)
+- **157 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
-- Stage 5: Yearly promotion engine (model `PromotionRun` exists but no promotion service logic)
 - Phases 2–6: Staff management, timetabling, attendance, exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
 
 ---
@@ -119,11 +119,25 @@ cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hard
 | Orphan file cleanup management command | **VERIFIED** | `cleanup_orphan_files` command with `--apply` flag; test `test_cleanup_orphan_files_dry_run_and_apply` passes |
 | Antivirus scan hook | **WEAK (HOOK ONLY)** | `scan_upload()` in `apps/students/services.py` is a no-op hook; live ClamAV daemon required in production |
 
-### 3E. NOT YET BUILT
+### 3E. Yearly Promotion Engine (Stage 5)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Eligibility calculation with reason codes | **VERIFIED** | `compute_eligibility()` evaluates active students with single enrollment; generates reason codes (`APPLICANT`, `SUSPENDED`, `TRANSFERRED`, `WITHDRAWN`, `GRADUATED`, `ARCHIVED`, `NO_ENROLLED_ENROLLMENT`, `ALREADY_ENROLLED_IN_TARGET`); test `test_compute_eligibility_all_exclusion_reasons` passes |
+| Grade progression rules (order-based, no skip) | **VERIFIED** | Progresses to next active GradeLevel by `order`, skips deactivated grades, rejects grade-skipping beyond that; Grade 8 defaults to GRADUATE; test `test_next_grade_skips_deactivated_and_final_level_graduates` passes |
+| Section proposal & capacity enforcement | **VERIFIED** | Proposes sections deterministically up to available capacity taking existing admissions into account; flags `OVERFLOW` and `NO_SECTION_FOR_GRADE`; promotion never overrides capacity; test `test_section_proposal_deterministic_overflow_and_existing_enrollments` passes |
+| PromotionDraft & DraftItems with fingerprint | **VERIFIED** | `create_promotion_draft()`, `refresh_promotion_draft()`, `update_draft_item()`, `bulk_assign_section()`, `discard_promotion_draft()`; SHA-256 fingerprint; tests in `test_promotion_part2.py` pass |
+| Atomic promotion execution under DB locks | **VERIFIED** | `execute_promotion()` locks draft, sections, and students with `select_for_update()`, closes source enrollments, creates target enrollments, updates status, records history via `bulk_create_with_history`; test `test_execute_promotion_full_flow` passes |
+| Idempotency & race protection | **VERIFIED** | Concurrent execution contention test verifies exactly one transaction succeeds; test `test_concurrent_execution_idempotency_contention` passes |
+| Admin-only rollback with blocker/conflict check | **VERIFIED** | `rollback_promotion()` verifies latest run, blocker registry, and state mutations; restores source enrollments, sets target to `CANCELLED`, restores status via `ROLLBACK` transition; tests in `test_promotion_part4.py` pass |
+| Role permissions matrix & UI | **VERIFIED** | Admin and Head Teacher manage and execute; Registrar read-only history; Admin only rollback; Teacher/Accountant/Parent 403; test `test_permissions_matrix_across_all_roles` passes |
+| CSV export with formula injection neutralization | **VERIFIED** | Sanitized preview and run exports; test `test_preview_csv_export_injection_safety_and_audit` passes |
+| Large dataset performance & demo seed | **VERIFIED** | `seed_data --promotion-demo` seeds ~3,000 students; O(1) query count verified; tests `test_seed_data_promotion_demo_safeguards_and_execution`, `test_constant_query_count_and_performance` pass |
+
+### 3F. NOT YET BUILT
 
 | Capability | Planned Phase | Status |
 |:---|:---|:---|
-| Yearly promotion engine | Phase 1, Stage 5 | `PromotionRun` model exists; rollback-blocker registry exists; **no promotion service logic** → **MISSING** |
 | Staff management & teacher assignments | Phase 2 | **MISSING** |
 | Timetable & attendance | Phase 2 | **MISSING** |
 | Exams, grading, report cards | Phase 3 | **MISSING** |
@@ -139,11 +153,11 @@ Six roles are defined in `apps/accounts/permissions.py`:
 
 | Role Code | Display Name | Wildcard | Key Permissions |
 |:---|:---|:---|:---|
-| `ADMIN` | System Administrator | `['*']` | Full access to everything |
-| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `manage_staff`, `view_reports` |
+| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `rollback_promotion`) |
+| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `manage_staff`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` |
 | `TEACHER` | Teacher | No | `view_dashboard`, `view_assigned_classes`, `grade_students`, `view_student_profiles` |
 | `ACCOUNTANT` | Accountant | No | `view_dashboard`, `manage_fees`, `view_financial_reports`, `issue_receipts` |
-| `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments` |
+| `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments`, `view_promotion_history` |
 | `PARENT` | Parent / Guardian | No | `view_dashboard`, `view_child_records`, `view_child_attendance`, `pay_fees` |
 
 **Multi-role**: A single user can hold multiple roles simultaneously (e.g., Teacher + Parent).
@@ -171,7 +185,7 @@ Six roles are defined in `apps/accounts/permissions.py`:
 | `core` | `BaseModel` (abstract), `TimeStampedModel` (abstract), `UUIDModel` (abstract), `AuditEvent` | `apps/core/models.py` |
 | `accounts` | `Role`, `User`, `UserProfile`, `AuthEvent` | `apps/accounts/models.py` |
 | `academics` | `AcademicYear`, `Term`, `GradeLevel`, `Section`, `Subject`, `GradeLevelSubject` | `apps/academics/models.py` |
-| `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionRun` | `apps/students/models.py` |
+| `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionDraft`, `PromotionDraftItem`, `PromotionRun`, `PromotionRunItem` | `apps/students/models.py` |
 
 ### Key Schema Facts
 
@@ -183,8 +197,11 @@ Six roles are defined in `apps/accounts/permissions.py`:
   - `prevent_term_overlap_within_year`: Date-range exclusion constraint on `Term` within same year
   - `unique_student_guardian`: One link per student-guardian pair
   - `unique_primary_contact_per_student`: Exactly one primary contact guardian
-  - `unique_active_enrollment_per_year`: One active enrollment per student per academic year
+  - `unique_active_enrollment_per_year`: One active enrollment per student per academic year (ignoring CANCELLED)
+  - `unique_open_draft_per_pair`: One OPEN promotion draft per (source_year, target_year)
+  - `unique_draft_student`: Unique constraint per (draft, student)
   - `unique_active_promotion_run_per_pair`: One non-rolled-back promotion per year pair
+  - `unique_run_student`: Unique constraint per (run, student)
 
 ### Migration Status
 
@@ -204,6 +221,8 @@ core
 students
  [X] 0001_initial
  [X] 0002_alter_studentdocument_options_and_more
+ [X] 0003_historicalcapacityoverriderequest_and_more
+ [X] 0004_promotionrun_graduated_count_and_more
 ```
 
 Plus all Django/third-party migrations (admin, auth, axes, contenttypes, sessions) — all applied.
@@ -329,7 +348,7 @@ tests/test_ui_polish.py::test_school_name_identity_context_processor PASSED
 tests/test_concurrency.py::test_concurrent_section_enrollment_last_seat PASSED
 tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 
-======================= 119 passed in 280.97s (0:04:40) =======================
+======================= 157 passed in 262.76s (0:04:22) =======================
 ```
 
 ### Test Distribution
@@ -349,7 +368,13 @@ tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 | `test_concurrency.py` | 2 | Concurrent enrollment, concurrent admission numbers |
 | `test_upload_safety.py` | 30 | Resolved-path containment (sibling prefix, `..`, absolute, symlink, NUL), serve/delete call sites, explicit image pixel limit |
 | `test_audit_protection.py` | 6 | User FK PROTECT on audit/action logs, user deactivation service, UserAdmin delete removal, migration ordering |
-| **Total** | **125** | |
+| `test_promotion_part1.py` | 6 | Cancelled enrollment status, draft/item models, run models, read-only admin, archive blockers |
+| `test_promotion_part2.py` | 9 | Eligibility engine, reason codes, deterministic section proposal, draft lifecycle, preview selectors |
+| `test_promotion_part3.py` | 4 | Atomic promotion execution, select_for_update locking, fingerprint check, ROLLBACK transition family |
+| `test_promotion_part4.py` | 5 | Admin-only rollback, latest run check, blocker registry, conflict detection, exact restoration |
+| `test_promotion_part5.py` | 5 | Permissions matrix across all 6 roles, IDOR, CSV injection safety, execution confirmation, set-current |
+| `test_promotion_part6.py` | 3 | --promotion-demo seed command, constant query O(1) performance, real-thread concurrent execution contention |
+| **Total** | **157** | **100% Passing** |
 
 ### What Is NOT Tested
 

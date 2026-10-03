@@ -1,9 +1,9 @@
 # PROJECT BRIEF: School Management System
 
 - **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
-- **Document Version**: 1.4
-- **Last Updated**: 2026-10-02
-- **Current Phase**: Phase 0 Done, Phase 1 In Progress (Stages 1–4 Completed, Hardening G1–G6 Applied)
+- **Document Version**: 1.5
+- **Last Updated**: 2026-10-04
+- **Current Phase**: Phase 0 Done, Phase 1 Done (Stages 1–5 Completed: Academic Setup, Students, Documents & Storage, Promotion Engine)
 
 ---
 
@@ -95,8 +95,8 @@ This document is the persistent memory and single source of truth for the projec
 | Module | Summary | Target Phase | Status |
 | :--- | :--- | :--- | :--- |
 | **1. Core** | Base models, modular settings, custom User model, multi-role RBAC, security audit logging, HTMX layout system. | Phase 0 | **Done** |
-| **2. Academic Structure** | Academic years, terms, grades/classes, sections, and subjects setup. | Phase 1 | **Stages 1–2 Done** |
-| **3. Students** | Student admissions, profiles, guardian linkages, documents, and yearly promotion workflow. | Phase 1 | **Stages 3–4 Done (Stage 5 In Progress)** |
+| **2. Academic Structure** | Academic years, terms, grades/classes, sections, and subjects setup. | Phase 1 | **Done (Stages 1–2 Complete)** |
+| **3. Students** | Student admissions, profiles, guardian linkages, documents, and yearly promotion engine. | Phase 1 | **Done (Stages 3–5 Complete)** |
 | **4. Staff** | Staff directories, teacher profiles, and class/subject teacher assignments. | Phase 2 | Not Started |
 | **5. Timetable & Attendance** | Class timetables, daily attendance recording for students and staff. | Phase 2 | Not Started |
 | **6. Exams & Grades** | Exam schedules, assessment entries, grade calculations, and report card generation. | Phase 3 | Not Started |
@@ -114,7 +114,7 @@ This document is the persistent memory and single source of truth for the projec
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | **Phase 0** | Foundation: Project structure, auth, multi-role RBAC, design system, tests, seed command | **Done** |
-| **Phase 1** | Academic structure, Student management (Stages 1–4 Done, Stage 5 Promotion Engine In Progress), Guardian linkages | **In Progress** |
+| **Phase 1** | Academic structure, Student management, Documents & Storage, Yearly Promotion Engine (Stages 1–5 Complete) | **Done** |
 | **Phase 2** | Staff management, Timetabling, Daily attendance tracking | Not Started |
 | **Phase 3** | Exams, Grading system, Report cards generation | Not Started |
 | **Phase 4** | Fee management, Financial invoicing, Payments & Receipts | Not Started |
@@ -203,6 +203,14 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | Standardized Virtual Environment (`.venv`) | Standardized virtual environment folder convention on `.venv` across all documentation and local run instructions. |
 | **2026-10-03** | Named Docker Volume for Private Media (`private_data`) | Declared named volume `private_data` mounted at `/app/private_media` for `web` service (overriding the `.:/app` bind mount) to isolate uploaded student media files in Docker-managed storage with directory created and permissions set to `appuser` before container user drop. |
 | **2026-10-03** | Container-versus-Host Network Environment Configuration | Set `REDIS_URL=redis://redis:6379/0`, `CELERY_BROKER_URL=redis://redis:6379/0`, and `POSTGRES_HOST=db` explicitly in `docker-compose.yml` service environment blocks so host-side `.env` files configured for host development (`localhost`) cannot break containerized inter-service networking. |
+| **2026-10-04** | Roles for Promotion | Admin and Head Teacher have full draft management, execution, and explicit set-current rights; Admin strictly holds sole rollback rights; Registrar has read-only access to run history and run detail results; Teacher, Accountant, Parent are denied everywhere. |
+| **2026-10-04** | No Grade Skipping | Promotion progresses strictly to the next active GradeLevel by order; deactivated grades are skipped; no grade skipping beyond that. |
+| **2026-10-04** | Final Grade Graduates by Default | Students in final-level GradeLevel (`is_final_level=True`, Grade 8) default to GRADUATE outcome (transitioning status to GRADUATED with no target enrollment); non-final students cannot graduate; final students cannot promote. |
+| **2026-10-04** | Repeaters Stay in the Same Grade | REPEAT retains students in the same GradeLevel for the target academic year, proposing an active section in that grade. |
+| **2026-10-04** | Promotion Never Overrides Capacity | Section capacity overrides are strictly forbidden during promotion; overflow students are flagged; execution refuses while any section is over capacity or grade lacks sections. |
+| **2026-10-04** | The Target Year is Not Made Current Automatically | Promotion execution leaves the current academic year unchanged; an explicit, separate action on the run detail page lets Admin or Head Teacher switch the target year to current via `set_current_academic_year`. |
+| **2026-10-04** | Rollback Rules | Rollback is Admin-only, requires a reason, applies strictly to the most recent non-rolled-back run, and is blocked if registered blockers report downstream records or if any student's status or enrollment has mutated since execution. Re-promotion of the year pair is allowed afterwards. |
+| **2026-10-04** | CANCELLED Enrollment Status | Added `EnrollmentStatus.CANCELLED` to choices; cancelled enrollments hold zero capacity seats, are ignored by one-active-enrollment uniqueness constraints, and are hidden by default in UI with a toggle. |
 
 ---
 
@@ -215,6 +223,7 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | `1.2` | Completed Part A Hardening (PostgreSQL enforcement, loopback Docker bindings, AuditEvent append-only logging, CapacityOverrideRequest workflow, DB draft admission wizard) and Part B Stage 4 (Private Storage Backend, document/photo validation and security, role-based download/upload/archive views, orphan cleanup tool, test suite). |
 | **2026-10-02** | `1.3` | Finalized Stage 4 Closure & Hardening: PostgreSQL append-only triggers on AuditEvent/AuthEvent, phone number E.164 normalization via phonenumbers library with Somali formats, 60 MP image limit & 1024px photo downscaling, private_media git exclusion & safe join path traversal protection, session update throttling, and brief/branding updates. |
 | **2026-10-02** | `1.4` | Additional Hardening Fixes G1–G6: Resolved python-magic / libmagic1 Docker dependencies with platform markers, verified db.sqlite3 never committed and removed from working tree, untracked and documented standalone Tailwind CLI build workflow, expanded Accountant student visibility to all non-APPLICANT statuses with strict field privacy protections, cleaned duplicate settings/README sections, standardized on `.venv`, and expanded test suite to 86 tests. |
+| **2026-10-04** | `1.5` | Completed Phase 1 Stage 5: Yearly Promotion Engine. Implemented eligibility engine with reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option. Entire test suite (157 tests) passing. |
 
 ---
 

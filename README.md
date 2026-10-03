@@ -195,3 +195,46 @@ For true defense-in-depth in production environments, least-privilege database r
   - Explicitly denied `UPDATE` and `DELETE` on `core_auditevent` and `accounts_authevent` (`SELECT` and `INSERT` only).
 - **Two Credential Sets**: Implementing this requires configuring Django with two database credential sets (deployment migrations vs runtime). This is scheduled as a **Phase 6 deployment hardening task**; do not split credentials during active development.
 - **Production Template**: An untested reference script is available at [`docs/ops/db_roles.sql`](file:///docs/ops/db_roles.sql).
+
+---
+
+## 8. Yearly Promotion Engine (Phase 1 Stage 5)
+
+At the end of an academic year, the school moves students to the next grade via the Yearly Promotion Engine.
+
+### 8.1 Core Promotion Rules
+- **Eligibility**: Students must be active, not archived, possess exactly one active `ENROLLED` enrollment in the source year, and have NO enrollments in the target year (excluding `CANCELLED`). All other students are listed in the preview as Not Included with exact reason codes (`APPLICANT`, `SUSPENDED`, `TRANSFERRED`, `WITHDRAWN`, `GRADUATED`, `ARCHIVED`, `NO_ENROLLED_ENROLLMENT`, `ALREADY_ENROLLED_IN_TARGET`).
+- **Outcomes**:
+  - `PROMOTE`: Progresses to the next active GradeLevel by `order` (deactivated grades are skipped; no grade skipping beyond that). Not permitted for final-level grades.
+  - `REPEAT`: Retained in the same GradeLevel for the target year.
+  - `GRADUATE`: Default for final-level students (Grade 8). Status transitions to `GRADUATED`; no target enrollment created.
+  - `WITHDRAW`: Manual override only; requires a reason; student status transitions to `WITHDRAWN`; no target enrollment created.
+- **Section Allocations & Capacity**: Proposed deterministically by alphabetical name and admission number order up to section capacity. Promotion **NEVER** overrides section capacity. Any student who cannot fit is marked `OVERFLOW`. Grades with no sections in the target year are marked `NO_SECTION_FOR_GRADE`. Execution is refused while any blocking problems remain.
+- **Academic Year Rules**: Source and target years must be active; target year must start after source year ends; there can be at most one open draft per year pair and at most one active non-rolled-back run per year pair. The target year is **not** made current automatically (an explicit action on the run detail page is provided).
+- **Source Enrollments**: Closed atomically with status `COMPLETED` (for PROMOTE/GRADUATE), `REPEATED` (for REPEAT), or `WITHDRAWN` (for WITHDRAW), with `end_date` set to the source year's end date (or today if not yet ended).
+- **History & Audit**: Simple history records are kept complete for every student and enrollment using bulk-with-history operations. Every action creates append-only `AuditEvent` records.
+
+### 8.2 The Three Promotion Steps
+1. **Step 1: Select Academic Years** (`/students/promotion/new/`): Choose source and target academic years with live HTMX validation displaying eligible and excluded counts.
+2. **Step 2: Preview & Adjust Draft** (`/students/promotion/drafts/<draft_id>/`): Review summary metric cards, target section capacity table, and filterable/paginated student items. Adjust individual student outcomes/sections inline via HTMX or bulk move selected students. Download preview CSV.
+3. **Step 3: Confirm & Execute** (Modal): Review the exact impact statement in words (numbers promoted, repeated, graduated, withdrawn; enrollments closed and opened). Type the exact target year name to confirm and trigger atomic execution under database locks.
+
+### 8.3 Rollback Rules
+- **Admin Only**: Only System Administrators can initiate a rollback; a reason is strictly required.
+- **Most Recent Run Only**: Only the most recently executed run across all year pairs that has not already been rolled back can be reversed.
+- **Blocker & Conflict Verification**: Refuses rollback if any registered blocker reports dependent downstream records (attendance, grades, invoices) or if any student's current status/enrollment has mutated since the run.
+- **Exact Restoration**: Reopens source enrollments to previous status and end dates, sets target enrollments to `CANCELLED` (never deleted; hidden by default with toggle), and restores student statuses back to `ACTIVE` using a dedicated internal `ROLLBACK` transition family.
+- **Re-Promotion Allowed**: After rollback, the same year pair can be promoted again.
+
+### 8.4 Role Permissions Matrix
+- **System Admin**: Full access (history, start, preview, adjustments, execute, set current year, rollback).
+- **Head Teacher**: Full draft and execution access (history, start, preview, adjustments, execute, set current year). Cannot rollback.
+- **Registrar**: Read-only history and run detail access (with results CSV download). Cannot create drafts, edit items, execute, or rollback.
+- **Teacher, Accountant, Parent**: Denied everywhere (403 Forbidden with `AuthEvent` security log).
+
+### 8.5 Trying It with the Demo Seed Data
+In a development environment with `DEBUG=True`, seed ~3,000 enrolled students across KG1–Grade 8:
+```bash
+.\.venv\Scripts\python.exe manage.py seed_data --promotion-demo
+```
+Then navigate to `/students/promotion/` to start and execute a promotion run.
