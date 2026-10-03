@@ -1,0 +1,960 @@
+import hashlib
+from collections import namedtuple
+from django.db import transaction
+from django.db.models import Q, Count, Prefetch
+from django.core.exceptions import ValidationError
+
+from apps.core.services import record_audit_event
+from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.academics.models import AcademicYear, GradeLevel, Section
+from apps.students.models import (
+    Student, Enrollment, EnrollmentStatus, StudentStatus,
+    PromotionDraft, PromotionDraftStatus, PromotionDraftItem,
+    PromotionOutcome, PromotionDraftItemFlag, PromotionRun,
+    PromotionRunStatus
+)
+
+
+class ExclusionReason:
+    ARCHIVED = 'ARCHIVED'
+    APPLICANT = 'APPLICANT'
+    SUSPENDED = 'SUSPENDED'
+    TRANSFERRED = 'TRANSFERRED'
+    WITHDRAWN = 'WITHDRAWN'
+    GRADUATED = 'GRADUATED'
+    NO_ENROLLED_ENROLLMENT = 'NO_ENROLLED_ENROLLMENT'
+    ALREADY_ENROLLED_IN_TARGET = 'ALREADY_ENROLLED_IN_TARGET'
+
+    DESCRIPTIONS = {
+        ARCHIVED: 'Student is archived',
+        APPLICANT: 'Student is an applicant',
+        SUSPENDED: 'Student is currently suspended',
+        TRANSFERRED: 'Student has transferred out',
+        WITHDRAWN: 'Student is withdrawn',
+        GRADUATED: 'Student has already graduated',
+        NO_ENROLLED_ENROLLMENT: 'No active enrolled enrollment in source year',
+        ALREADY_ENROLLED_IN_TARGET: 'Already holds an enrollment in the target year',
+    }
+
+
+def validate_year_rules(source_year, target_year):
+    """
+    Validates academic year rules for promotion (Section 2.4):
+    - target_year != source_year
+    - target_year must start after source_year ends
+    - both years must be active and not archived
+    - at most one non-rolled-back run per pair
+    """
+    if source_year.id == target_year.id:
+        raise ValidationError("Source and target academic years must be different.")
+
+    if target_year.start_date <= source_year.end_date:
+        raise ValidationError(
+            f"Target year start date ({target_year.start_date}) must be after source year end date ({source_year.end_date})."
+        )
+
+    if not source_year.is_active:
+        raise ValidationError(f"Source academic year '{source_year.name}' is inactive.")
+
+    if not target_year.is_active:
+        raise ValidationError(f"Target academic year '{target_year.name}' is inactive.")
+
+    active_run = PromotionRun.objects.filter(
+        source_year=source_year,
+        target_year=target_year,
+        is_rolled_back=False
+    ).first()
+    if active_run:
+        raise ValidationError(
+            f"A promotion has already been executed for {source_year.name} -> {target_year.name} on {active_run.executed_at.strftime('%Y-%m-%d')}."
+        )
+
+
+def compute_world_fingerprint(source_year, target_year):
+    """
+    Computes a cryptographic fingerprint of all database state influencing promotion.
+    If student status, enrollments, or section capacities change, the fingerprint changes.
+    """
+    hasher = hashlib.sha256()
+
+    # 1. Academic years state
+    hasher.update(f"SY:{source_year.id}:{source_year.start_date}:{source_year.end_date}:{source_year.is_active}".encode())
+    hasher.update(f"TY:{target_year.id}:{target_year.start_date}:{target_year.end_date}:{target_year.is_active}".encode())
+
+    # 2. Target sections (id, capacity, is_active)
+    sections = Section.objects.filter(academic_year=target_year).order_by('id').values_list('id', 'capacity', 'is_active')
+    for s_id, cap, act in sections:
+        hasher.update(f"SEC:{s_id}:{cap}:{act}".encode())
+
+    # 3. Target enrollments
+    target_en = Enrollment.objects.filter(academic_year=target_year).exclude(status=EnrollmentStatus.CANCELLED).order_by('id').values_list('id', 'student_id', 'section_id', 'status')
+    for e_id, st_id, sc_id, st in target_en:
+        hasher.update(f"TE:{e_id}:{st_id}:{sc_id}:{st}".encode())
+
+    # 4. Source enrollments
+    source_en = Enrollment.objects.filter(academic_year=source_year).order_by('id').values_list('id', 'student_id', 'section_id', 'status')
+    for e_id, st_id, sc_id, st in source_en:
+        hasher.update(f"SE:{e_id}:{st_id}:{sc_id}:{st}".encode())
+
+    # 5. Students state
+    students = Student.objects.all().order_by('id').values_list('id', 'status', 'is_archived', 'first_name', 'last_name', 'admission_number')
+    for st_id, st_status, arch, fn, ln, adm in students:
+        hasher.update(f"ST:{st_id}:{st_status}:{arch}:{fn}:{ln}:{adm}".encode())
+
+    return hasher.hexdigest()
+
+
+def compute_eligibility(source_year, target_year):
+    """
+    Computes eligible and excluded students for promotion (Section 2.1).
+    A student is eligible if:
+    - not archived
+    - status ACTIVE
+    - exactly one ENROLLED enrollment in source_year
+    - NO enrollment in target_year (any status except CANCELLED)
+    
+    Runs in a constant number of queries regardless of student count.
+    """
+    students_qs = Student.objects.all().annotate(
+        source_enrolled_count=Count(
+            'enrollments',
+            filter=Q(enrollments__academic_year=source_year, enrollments__status=EnrollmentStatus.ENROLLED)
+        ),
+        target_enrollment_count=Count(
+            'enrollments',
+            filter=Q(enrollments__academic_year=target_year) & ~Q(enrollments__status=EnrollmentStatus.CANCELLED)
+        )
+    ).order_by('last_name', 'first_name', 'admission_number', 'id')
+
+    source_enrollments = {
+        e.student_id: e
+        for e in Enrollment.objects.filter(
+            academic_year=source_year,
+            status=EnrollmentStatus.ENROLLED
+        ).select_related('section__grade_level')
+    }
+
+    eligible = []
+    excluded = []
+
+    for s in students_qs:
+        if s.is_archived:
+            reason = ExclusionReason.ARCHIVED
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.status == StudentStatus.APPLICANT:
+            reason = ExclusionReason.APPLICANT
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.status == StudentStatus.SUSPENDED:
+            reason = ExclusionReason.SUSPENDED
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.status == StudentStatus.TRANSFERRED:
+            reason = ExclusionReason.TRANSFERRED
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.status == StudentStatus.WITHDRAWN:
+            reason = ExclusionReason.WITHDRAWN
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.status == StudentStatus.GRADUATED:
+            reason = ExclusionReason.GRADUATED
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.target_enrollment_count > 0:
+            reason = ExclusionReason.ALREADY_ENROLLED_IN_TARGET
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        elif s.source_enrolled_count != 1:
+            reason = ExclusionReason.NO_ENROLLED_ENROLLMENT
+            excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+        else:
+            enrollment = source_enrollments.get(s.id)
+            if not enrollment:
+                reason = ExclusionReason.NO_ENROLLED_ENROLLMENT
+                excluded.append({'student': s, 'reason': reason, 'description': ExclusionReason.DESCRIPTIONS[reason]})
+            else:
+                eligible.append({'student': s, 'source_enrollment': enrollment})
+
+    return {
+        'eligible': eligible,
+        'excluded': excluded
+    }
+
+
+def get_next_grade_map():
+    """
+    Builds a mapping from current GradeLevel ID to the next active GradeLevel.
+    Skipped deactivated grades automatically. Final level maps to None.
+    """
+    active_grades = list(GradeLevel.objects.filter(is_active=True).order_by('order'))
+    all_grades = list(GradeLevel.objects.all().order_by('order'))
+    next_grade_map = {}
+
+    for grade in all_grades:
+        if grade.is_final_level:
+            next_grade_map[grade.id] = None
+        else:
+            higher_active = [g for g in active_grades if g.order > grade.order]
+            next_grade_map[grade.id] = higher_active[0] if higher_active else None
+
+    return next_grade_map
+
+
+def propose_sections_for_eligible(eligible_records, target_year):
+    """
+    Deterministic section proposal algorithm (Section 2.2, 2.3):
+    - Final-level students -> GRADUATE, target_section=None, flag=NONE
+    - All other students -> PROMOTE to next active GradeLevel
+    - Sort students deterministically by (last_name, first_name, admission_number, id)
+    - Fill target sections in section name order up to available capacity
+    - Available capacity = section.capacity minus students ALREADY ENROLLED in target section
+    - Students who do not fit -> OVERFLOW (target_section=None)
+    - Grade with no active section -> NO_SECTION_FOR_GRADE (target_section=None)
+    """
+    next_grade_map = get_next_grade_map()
+
+    # Pre-fetch target sections and existing enrolled counts in target year
+    target_sections = list(
+        Section.objects.filter(
+            academic_year=target_year,
+            is_active=True
+        ).select_related('grade_level').order_by('grade_level__order', 'name')
+    )
+
+    already_enrolled = dict(
+        Enrollment.objects.filter(
+            academic_year=target_year,
+            section__in=target_sections,
+            status=EnrollmentStatus.ENROLLED
+        ).values('section_id').annotate(c=Count('id')).values_list('section_id', 'c')
+    )
+
+    available_capacity = {
+        sec.id: max(0, sec.capacity - already_enrolled.get(sec.id, 0))
+        for sec in target_sections
+    }
+
+    # Group students by target grade
+    students_by_target_grade = {}
+    proposals = []
+
+    for item in eligible_records:
+        student = item['student']
+        enrollment = item['source_enrollment']
+        current_grade = enrollment.section.grade_level
+
+        if current_grade.is_final_level:
+            proposals.append({
+                'student': student,
+                'source_enrollment': enrollment,
+                'outcome': PromotionOutcome.GRADUATE,
+                'target_section': None,
+                'flag': PromotionDraftItemFlag.NONE,
+                'is_manual_override': False,
+                'override_reason': ''
+            })
+        else:
+            target_grade = next_grade_map.get(current_grade.id)
+            if not target_grade:
+                # No higher active grade level in the system
+                proposals.append({
+                    'student': student,
+                    'source_enrollment': enrollment,
+                    'outcome': PromotionOutcome.PROMOTE,
+                    'target_section': None,
+                    'flag': PromotionDraftItemFlag.INVALID,
+                    'is_manual_override': False,
+                    'override_reason': ''
+                })
+            else:
+                if target_grade.id not in students_by_target_grade:
+                    students_by_target_grade[target_grade.id] = []
+                students_by_target_grade[target_grade.id].append({
+                    'student': student,
+                    'source_enrollment': enrollment,
+                    'target_grade': target_grade
+                })
+
+    # For each target grade, sort deterministically and assign sections in name order
+    for target_grade_id, students in students_by_target_grade.items():
+        students.sort(key=lambda x: (
+            x['student'].last_name.lower(),
+            x['student'].first_name.lower(),
+            x['student'].admission_number,
+            str(x['student'].id)
+        ))
+
+        sections_for_grade = [s for s in target_sections if s.grade_level_id == target_grade_id]
+        if not sections_for_grade:
+            for s_info in students:
+                proposals.append({
+                    'student': s_info['student'],
+                    'source_enrollment': s_info['source_enrollment'],
+                    'outcome': PromotionOutcome.PROMOTE,
+                    'target_section': None,
+                    'flag': PromotionDraftItemFlag.NO_SECTION_FOR_GRADE,
+                    'is_manual_override': False,
+                    'override_reason': ''
+                })
+        else:
+            sec_idx = 0
+            num_secs = len(sections_for_grade)
+            for s_info in students:
+                # Find next section with available capacity
+                assigned_sec = None
+                while sec_idx < num_secs:
+                    candidate_sec = sections_for_grade[sec_idx]
+                    if available_capacity[candidate_sec.id] > 0:
+                        assigned_sec = candidate_sec
+                        available_capacity[candidate_sec.id] -= 1
+                        break
+                    else:
+                        sec_idx += 1
+
+                if assigned_sec:
+                    proposals.append({
+                        'student': s_info['student'],
+                        'source_enrollment': s_info['source_enrollment'],
+                        'outcome': PromotionOutcome.PROMOTE,
+                        'target_section': assigned_sec,
+                        'flag': PromotionDraftItemFlag.NONE,
+                        'is_manual_override': False,
+                        'override_reason': ''
+                    })
+                else:
+                    proposals.append({
+                        'student': s_info['student'],
+                        'source_enrollment': s_info['source_enrollment'],
+                        'outcome': PromotionOutcome.PROMOTE,
+                        'target_section': None,
+                        'flag': PromotionDraftItemFlag.OVERFLOW,
+                        'is_manual_override': False,
+                        'override_reason': ''
+                    })
+
+    return proposals
+
+
+@transaction.atomic
+def create_promotion_draft(source_year, target_year, actor, request=None):
+    """
+    Creates a new PromotionDraft between source_year and target_year (Section 4.2).
+    Validates year rules, computes eligibility, proposes default outcomes and sections,
+    bulk creates items, records world fingerprint, and writes AuditEvent.
+    Fails if an OPEN draft already exists for the pair (returns that draft with a message).
+    """
+    validate_year_rules(source_year, target_year)
+
+    # Check for existing open draft
+    existing_open = PromotionDraft.objects.filter(
+        source_year=source_year,
+        target_year=target_year,
+        status=PromotionDraftStatus.OPEN
+    ).first()
+    if existing_open:
+        existing_open.is_new = False
+        existing_open.message = "An open promotion draft already exists for these academic years."
+        return existing_open
+
+    # Compute eligibility and proposal
+    eligibility = compute_eligibility(source_year, target_year)
+    proposals = propose_sections_for_eligible(eligibility['eligible'], target_year)
+    fingerprint = compute_world_fingerprint(source_year, target_year)
+
+    draft = PromotionDraft.objects.create(
+        source_year=source_year,
+        target_year=target_year,
+        created_by=actor,
+        status=PromotionDraftStatus.OPEN,
+        world_fingerprint=fingerprint
+    )
+
+    items_to_create = [
+        PromotionDraftItem(
+            draft=draft,
+            student=p['student'],
+            source_enrollment=p['source_enrollment'],
+            outcome=p['outcome'],
+            target_section=p['target_section'],
+            is_manual_override=p['is_manual_override'],
+            override_reason=p['override_reason'],
+            flag=p['flag']
+        )
+        for p in proposals
+    ]
+    PromotionDraftItem.objects.bulk_create(items_to_create, batch_size=1000)
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_DRAFT_CREATED',
+        actor=actor,
+        object_type='PromotionDraft',
+        object_id=str(draft.id),
+        metadata={
+            'source_year_id': str(source_year.id),
+            'target_year_id': str(target_year.id),
+            'eligible_count': len(items_to_create),
+            'excluded_count': len(eligibility['excluded'])
+        }
+    )
+
+    draft.is_new = True
+    draft.message = "Promotion draft created successfully."
+    return draft
+
+
+@transaction.atomic
+def refresh_promotion_draft(draft, actor, request=None):
+    """
+    Refreshes an open promotion draft against current DB state (Section 4.3):
+    - Recomputes eligibility and section capacity
+    - Keeps valid manual overrides
+    - Drops overrides for students no longer eligible
+    - Adds newly eligible students
+    - Updates world fingerprint and recalculates flags
+    - Writes AuditEvent
+    """
+    if draft.status != PromotionDraftStatus.OPEN:
+        raise ValidationError("Only OPEN drafts can be refreshed.")
+
+    eligibility = compute_eligibility(draft.source_year, draft.target_year)
+    eligible_map = {e['student'].id: e for e in eligibility['eligible']}
+
+    existing_items = {
+        item.student_id: item
+        for item in draft.items.select_related(
+            'student', 'target_section__grade_level', 'source_enrollment__section__grade_level'
+        )
+    }
+
+    # 1. Drop items for students who are no longer eligible
+    ineligible_student_ids = [sid for sid in existing_items if sid not in eligible_map]
+    dropped_overrides_count = sum(
+        1 for sid in ineligible_student_ids if existing_items[sid].is_manual_override
+    )
+    if ineligible_student_ids:
+        PromotionDraftItem.objects.filter(draft=draft, student_id__in=ineligible_student_ids).delete()
+
+    # 2. Identify manual overrides that remain valid
+    next_grade_map = get_next_grade_map()
+    valid_overrides = {}
+    invalid_overrides_dropped = 0
+
+    for sid, item in existing_items.items():
+        if sid in ineligible_student_ids or not item.is_manual_override:
+            continue
+
+        el = eligible_map[sid]
+        current_grade = el['source_enrollment'].section.grade_level
+        is_valid = True
+
+        if item.outcome == PromotionOutcome.GRADUATE:
+            if not current_grade.is_final_level:
+                is_valid = False
+        elif item.outcome == PromotionOutcome.PROMOTE:
+            if current_grade.is_final_level:
+                is_valid = False
+            elif item.target_section:
+                next_g = next_grade_map.get(current_grade.id)
+                if not next_g or item.target_section.grade_level_id != next_g.id or item.target_section.academic_year_id != draft.target_year_id or not item.target_section.is_active:
+                    is_valid = False
+        elif item.outcome == PromotionOutcome.REPEAT:
+            if item.target_section:
+                if item.target_section.grade_level_id != current_grade.id or item.target_section.academic_year_id != draft.target_year_id or not item.target_section.is_active:
+                    is_valid = False
+        elif item.outcome == PromotionOutcome.WITHDRAW:
+            if not item.override_reason:
+                is_valid = False
+
+        if is_valid:
+            valid_overrides[sid] = item
+        else:
+            invalid_overrides_dropped += 1
+
+    # 3. For students needing proposals (new students or students whose overrides were dropped or default students)
+    records_to_propose = [
+        el for sid, el in eligible_map.items()
+        if sid not in valid_overrides
+    ]
+
+    # Target sections and capacities
+    target_sections = list(
+        Section.objects.filter(
+            academic_year=draft.target_year,
+            is_active=True
+        ).select_related('grade_level').order_by('grade_level__order', 'name')
+    )
+
+    already_enrolled = dict(
+        Enrollment.objects.filter(
+            academic_year=draft.target_year,
+            section__in=target_sections,
+            status=EnrollmentStatus.ENROLLED
+        ).values('section_id').annotate(c=Count('id')).values_list('section_id', 'c')
+    )
+
+    # Pre-subtract seats held by retained valid manual overrides
+    available_capacity = {
+        sec.id: max(0, sec.capacity - already_enrolled.get(sec.id, 0))
+        for sec in target_sections
+    }
+    for item in valid_overrides.values():
+        if item.target_section_id and item.target_section_id in available_capacity:
+            available_capacity[item.target_section_id] = max(0, available_capacity[item.target_section_id] - 1)
+
+    # Propose default outcomes and sections for records_to_propose using available capacity
+    students_by_target_grade = {}
+    proposed_items = []
+
+    for item in records_to_propose:
+        student = item['student']
+        enrollment = item['source_enrollment']
+        current_grade = enrollment.section.grade_level
+
+        if current_grade.is_final_level:
+            proposed_items.append({
+                'student': student,
+                'source_enrollment': enrollment,
+                'outcome': PromotionOutcome.GRADUATE,
+                'target_section': None,
+                'flag': PromotionDraftItemFlag.NONE,
+                'is_manual_override': False,
+                'override_reason': ''
+            })
+        else:
+            target_grade = next_grade_map.get(current_grade.id)
+            if not target_grade:
+                proposed_items.append({
+                    'student': student,
+                    'source_enrollment': enrollment,
+                    'outcome': PromotionOutcome.PROMOTE,
+                    'target_section': None,
+                    'flag': PromotionDraftItemFlag.INVALID,
+                    'is_manual_override': False,
+                    'override_reason': ''
+                })
+            else:
+                if target_grade.id not in students_by_target_grade:
+                    students_by_target_grade[target_grade.id] = []
+                students_by_target_grade[target_grade.id].append({
+                    'student': student,
+                    'source_enrollment': enrollment,
+                    'target_grade': target_grade
+                })
+
+    for target_grade_id, students in students_by_target_grade.items():
+        students.sort(key=lambda x: (
+            x['student'].last_name.lower(),
+            x['student'].first_name.lower(),
+            x['student'].admission_number,
+            str(x['student'].id)
+        ))
+        sections_for_grade = [s for s in target_sections if s.grade_level_id == target_grade_id]
+        if not sections_for_grade:
+            for s_info in students:
+                proposed_items.append({
+                    'student': s_info['student'],
+                    'source_enrollment': s_info['source_enrollment'],
+                    'outcome': PromotionOutcome.PROMOTE,
+                    'target_section': None,
+                    'flag': PromotionDraftItemFlag.NO_SECTION_FOR_GRADE,
+                    'is_manual_override': False,
+                    'override_reason': ''
+                })
+        else:
+            sec_idx = 0
+            num_secs = len(sections_for_grade)
+            for s_info in students:
+                assigned_sec = None
+                while sec_idx < num_secs:
+                    candidate_sec = sections_for_grade[sec_idx]
+                    if available_capacity[candidate_sec.id] > 0:
+                        assigned_sec = candidate_sec
+                        available_capacity[candidate_sec.id] -= 1
+                        break
+                    else:
+                        sec_idx += 1
+
+                if assigned_sec:
+                    proposed_items.append({
+                        'student': s_info['student'],
+                        'source_enrollment': s_info['source_enrollment'],
+                        'outcome': PromotionOutcome.PROMOTE,
+                        'target_section': assigned_sec,
+                        'flag': PromotionDraftItemFlag.NONE,
+                        'is_manual_override': False,
+                        'override_reason': ''
+                    })
+                else:
+                    proposed_items.append({
+                        'student': s_info['student'],
+                        'source_enrollment': s_info['source_enrollment'],
+                        'outcome': PromotionOutcome.PROMOTE,
+                        'target_section': None,
+                        'flag': PromotionDraftItemFlag.OVERFLOW,
+                        'is_manual_override': False,
+                        'override_reason': ''
+                    })
+
+    # 4. Save updates and create new items
+    items_to_update = []
+    items_to_create = []
+
+    for p in proposed_items:
+        sid = p['student'].id
+        if sid in existing_items and sid not in ineligible_student_ids:
+            it = existing_items[sid]
+            it.outcome = p['outcome']
+            it.target_section = p['target_section']
+            it.is_manual_override = False
+            it.override_reason = ''
+            it.flag = p['flag']
+            items_to_update.append(it)
+        else:
+            items_to_create.append(
+                PromotionDraftItem(
+                    draft=draft,
+                    student=p['student'],
+                    source_enrollment=p['source_enrollment'],
+                    outcome=p['outcome'],
+                    target_section=p['target_section'],
+                    is_manual_override=False,
+                    override_reason='',
+                    flag=p['flag']
+                )
+            )
+
+    if items_to_update:
+        PromotionDraftItem.objects.bulk_update(
+            items_to_update,
+            ['outcome', 'target_section', 'is_manual_override', 'override_reason', 'flag'],
+            batch_size=1000
+        )
+
+    if items_to_create:
+        PromotionDraftItem.objects.bulk_create(items_to_create, batch_size=1000)
+
+    # 5. Update fingerprint
+    draft.world_fingerprint = compute_world_fingerprint(draft.source_year, draft.target_year)
+    draft.save(update_fields=['world_fingerprint', 'updated_at'])
+
+    summary = {
+        'added_count': len(items_to_create),
+        'removed_count': len(ineligible_student_ids),
+        'dropped_overrides_count': dropped_overrides_count + invalid_overrides_dropped,
+        'total_eligible': len(eligibility['eligible'])
+    }
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_DRAFT_REFRESHED',
+        actor=actor,
+        object_type='PromotionDraft',
+        object_id=str(draft.id),
+        metadata=summary
+    )
+
+    return summary
+
+
+@transaction.atomic
+def update_draft_item(draft, student, outcome, target_section=None, reason="", actor=None, request=None):
+    """
+    Updates an individual draft item atomically (Section 4.4):
+    - Validates against business rules (2.2, 2.3)
+    - WITHDRAW requires an override reason
+    - Sets is_manual_override=True
+    - Recalculates flag for the item
+    - Writes AuditEvent
+    """
+    if draft.status != PromotionDraftStatus.OPEN:
+        raise ValidationError("Only items in an OPEN draft can be modified.")
+
+    try:
+        item = PromotionDraftItem.objects.select_for_update().select_related(
+            'student', 'source_enrollment__section__grade_level'
+        ).get(draft=draft, student=student)
+    except PromotionDraftItem.DoesNotExist:
+        raise ValidationError("Student is not part of this promotion draft.")
+
+    current_grade = item.source_enrollment.section.grade_level
+    next_grade_map = get_next_grade_map()
+
+    # Rule validations
+    if outcome == PromotionOutcome.WITHDRAW:
+        if not reason or not reason.strip():
+            raise ValidationError("A reason is required when withdrawing a student.")
+        target_section = None
+        flag = PromotionDraftItemFlag.NONE
+
+    elif outcome == PromotionOutcome.GRADUATE:
+        if not current_grade.is_final_level:
+            raise ValidationError(f"Graduation is only permitted for final grade levels. Current grade is {current_grade.name}.")
+        target_section = None
+        flag = PromotionDraftItemFlag.NONE
+
+    elif outcome == PromotionOutcome.PROMOTE:
+        if current_grade.is_final_level:
+            raise ValidationError(f"Promotion is not permitted for final grade level {current_grade.name}.")
+        next_grade = next_grade_map.get(current_grade.id)
+        if not next_grade:
+            raise ValidationError(f"No active next grade level exists for {current_grade.name}.")
+        if target_section is None:
+            flag = PromotionDraftItemFlag.OVERFLOW
+        else:
+            if target_section.academic_year_id != draft.target_year_id:
+                raise ValidationError("Target section must belong to the target academic year.")
+            if target_section.grade_level_id != next_grade.id:
+                raise ValidationError(f"Target section must belong to next grade level '{next_grade.name}'.")
+            if not target_section.is_active:
+                raise ValidationError(f"Target section '{target_section.name}' is inactive.")
+            flag = PromotionDraftItemFlag.NONE
+
+    elif outcome == PromotionOutcome.REPEAT:
+        if target_section is None:
+            flag = PromotionDraftItemFlag.OVERFLOW
+        else:
+            if target_section.academic_year_id != draft.target_year_id:
+                raise ValidationError("Target section must belong to the target academic year.")
+            if target_section.grade_level_id != current_grade.id:
+                raise ValidationError(f"Target section for repeaters must belong to current grade level '{current_grade.name}'.")
+            if not target_section.is_active:
+                raise ValidationError(f"Target section '{target_section.name}' is inactive.")
+            flag = PromotionDraftItemFlag.NONE
+    else:
+        raise ValidationError(f"Invalid outcome '{outcome}'.")
+
+    old_outcome = item.outcome
+    old_section_id = str(item.target_section_id) if item.target_section_id else None
+
+    item.outcome = outcome
+    item.target_section = target_section
+    item.is_manual_override = True
+    item.override_reason = reason.strip() if reason else ''
+    item.flag = flag
+    item.save()
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_ITEM_OVERRIDE',
+        actor=actor,
+        object_type='PromotionDraftItem',
+        object_id=str(item.id),
+        metadata={
+            'draft_id': str(draft.id),
+            'student_id': str(student.id),
+            'old_outcome': old_outcome,
+            'new_outcome': outcome,
+            'old_section_id': old_section_id,
+            'new_section_id': str(target_section.id) if target_section else None,
+            'reason': reason
+        }
+    )
+
+    return item
+
+
+@transaction.atomic
+def bulk_assign_section(draft, student_ids, section, actor, request=None):
+    """
+    Moves a selected group of students into one target section (Section 4.4).
+    Validates that section belongs to target_year and is active, and outcomes match.
+    """
+    if draft.status != PromotionDraftStatus.OPEN:
+        raise ValidationError("Only items in an OPEN draft can be modified.")
+
+    if section.academic_year_id != draft.target_year_id:
+        raise ValidationError("Section must belong to the draft target academic year.")
+
+    if not section.is_active:
+        raise ValidationError(f"Section '{section.name}' is inactive.")
+
+    items = list(PromotionDraftItem.objects.filter(
+        draft=draft,
+        student_id__in=student_ids
+    ).select_related('student', 'source_enrollment__section__grade_level'))
+
+    next_grade_map = get_next_grade_map()
+
+    for item in items:
+        current_grade = item.source_enrollment.section.grade_level
+        if item.outcome == PromotionOutcome.PROMOTE:
+            next_grade = next_grade_map.get(current_grade.id)
+            if not next_grade or next_grade.id != section.grade_level_id:
+                raise ValidationError(
+                    f"Student {item.student.get_full_name()} cannot be moved to {section.name} (wrong grade level)."
+                )
+        elif item.outcome == PromotionOutcome.REPEAT:
+            if current_grade.id != section.grade_level_id:
+                raise ValidationError(
+                    f"Repeating student {item.student.get_full_name()} must stay in grade {current_grade.name}."
+                )
+        else:
+            raise ValidationError(
+                f"Student {item.student.get_full_name()} has outcome '{item.outcome}' and cannot be assigned to a section."
+            )
+
+        item.target_section = section
+        item.is_manual_override = True
+        item.flag = PromotionDraftItemFlag.NONE
+
+    PromotionDraftItem.objects.bulk_update(items, ['target_section', 'is_manual_override', 'flag'])
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_BULK_SECTION_ASSIGNMENT',
+        actor=actor,
+        object_type='PromotionDraft',
+        object_id=str(draft.id),
+        metadata={
+            'section_id': str(section.id),
+            'student_count': len(items)
+        }
+    )
+
+    return len(items)
+
+
+def validate_draft(draft):
+    """
+    Validates a promotion draft and returns a list of human-readable blocking problems (Section 4.5).
+    Execution is refused while any blocking problems exist.
+    """
+    blocking_problems = []
+
+    # 1. Target year already has an active run
+    active_run = PromotionRun.objects.filter(
+        source_year=draft.source_year,
+        target_year=draft.target_year,
+        is_rolled_back=False
+    ).first()
+    if active_run:
+        blocking_problems.append(
+            f"A promotion run has already been executed for academic years {draft.source_year.name} -> {draft.target_year.name}."
+        )
+
+    # 2. Year status checks
+    if not draft.source_year.is_active:
+        blocking_problems.append(f"Source academic year '{draft.source_year.name}' is inactive.")
+    if not draft.target_year.is_active:
+        blocking_problems.append(f"Target academic year '{draft.target_year.name}' is inactive.")
+
+    # 3. Check items and student eligibility
+    eligibility = compute_eligibility(draft.source_year, draft.target_year)
+    eligible_student_ids = {e['student'].id for e in eligibility['eligible']}
+
+    items = list(draft.items.select_related(
+        'student', 'target_section__grade_level', 'source_enrollment__section__grade_level'
+    ))
+
+    next_grade_map = get_next_grade_map()
+    section_assigned_counts = {}
+
+    for item in items:
+        student = item.student
+        if student.id not in eligible_student_ids:
+            blocking_problems.append(
+                f"Student {student.get_full_name()} ({student.admission_number}) is no longer eligible."
+            )
+            continue
+
+        current_grade = item.source_enrollment.section.grade_level
+
+        if item.outcome == PromotionOutcome.PROMOTE:
+            if current_grade.is_final_level:
+                blocking_problems.append(
+                    f"Student {student.get_full_name()} ({student.admission_number}): Promotion is not allowed for final grade {current_grade.name}."
+                )
+            if not item.target_section:
+                if item.flag == PromotionDraftItemFlag.NO_SECTION_FOR_GRADE:
+                    blocking_problems.append(
+                        f"No active section available for next grade of {student.get_full_name()} in target year."
+                    )
+                else:
+                    blocking_problems.append(
+                        f"Student {student.get_full_name()} ({student.admission_number}) has no target section assigned (overflow)."
+                    )
+            else:
+                sec = item.target_section
+                section_assigned_counts[sec.id] = section_assigned_counts.get(sec.id, 0) + 1
+                next_g = next_grade_map.get(current_grade.id)
+                if not next_g or sec.grade_level_id != next_g.id or sec.academic_year_id != draft.target_year_id or not sec.is_active:
+                    blocking_problems.append(
+                        f"Student {student.get_full_name()} ({student.admission_number}): Section '{sec.name}' is invalid for promotion."
+                    )
+
+        elif item.outcome == PromotionOutcome.REPEAT:
+            if not item.target_section:
+                if item.flag == PromotionDraftItemFlag.NO_SECTION_FOR_GRADE:
+                    blocking_problems.append(
+                        f"No active section available for repeating grade {current_grade.name} in target year."
+                    )
+                else:
+                    blocking_problems.append(
+                        f"Repeating student {student.get_full_name()} ({student.admission_number}) has no target section assigned (overflow)."
+                    )
+            else:
+                sec = item.target_section
+                section_assigned_counts[sec.id] = section_assigned_counts.get(sec.id, 0) + 1
+                if sec.grade_level_id != current_grade.id or sec.academic_year_id != draft.target_year_id or not sec.is_active:
+                    blocking_problems.append(
+                        f"Repeating student {student.get_full_name()} ({student.admission_number}): Section '{sec.name}' is invalid for repeat."
+                    )
+
+        elif item.outcome == PromotionOutcome.GRADUATE:
+            if not current_grade.is_final_level:
+                blocking_problems.append(
+                    f"Student {student.get_full_name()} ({student.admission_number}): Graduation is only allowed for final grade levels."
+                )
+
+        elif item.outcome == PromotionOutcome.WITHDRAW:
+            if not item.override_reason or not item.override_reason.strip():
+                blocking_problems.append(
+                    f"Student {student.get_full_name()} ({student.admission_number}): Withdrawn outcome requires an override reason."
+                )
+
+    # 4. Check section capacities
+    if section_assigned_counts:
+        sections = Section.objects.filter(id__in=section_assigned_counts.keys()).select_related('grade_level')
+        already_enrolled = dict(
+            Enrollment.objects.filter(
+                section__in=sections,
+                academic_year=draft.target_year,
+                status=EnrollmentStatus.ENROLLED
+            ).values('section_id').annotate(c=Count('id')).values_list('section_id', 'c')
+        )
+        for sec in sections:
+            assigned = section_assigned_counts[sec.id]
+            enrolled = already_enrolled.get(sec.id, 0)
+            total = assigned + enrolled
+            if total > sec.capacity:
+                blocking_problems.append(
+                    f"Section '{sec.name}' ({sec.grade_level.name}) exceeds capacity: {total} students assigned/enrolled for capacity of {sec.capacity}."
+                )
+
+    return blocking_problems
+
+
+@transaction.atomic
+def discard_promotion_draft(draft, actor, request=None):
+    """
+    Discards an open promotion draft (Section 4.8).
+    Allowed for Admin and Head Teacher.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
+        raise ValidationError("Only Admin or Head Teacher can discard a promotion draft.")
+
+    if draft.status != PromotionDraftStatus.OPEN:
+        raise ValidationError("Only OPEN drafts can be discarded.")
+
+    draft.status = PromotionDraftStatus.DISCARDED
+    draft.save(update_fields=['status', 'updated_at'])
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_DRAFT_DISCARDED',
+        actor=actor,
+        object_type='PromotionDraft',
+        object_id=str(draft.id),
+        metadata={
+            'source_year_id': str(draft.source_year_id),
+            'target_year_id': str(draft.target_year_id)
+        }
+    )
+
+    return draft

@@ -736,3 +736,21 @@ def upload_student_photo(student, uploaded_file, user, request=None):
     return student
 
 
+# Promotion Engine Services (Stage 5)
+from apps.students.promotion import (
+    ExclusionReason,
+    validate_year_rules,
+    compute_world_fingerprint,
+    compute_eligibility,
+    get_next_grade_map,
+    propose_sections_for_eligible,
+    create_promotion_draft,
+    refresh_promotion_draft,
+    update_draft_item,
+    bulk_assign_section,
+    validate_draft,
+    discard_promotion_draft,
+)
+
+
+

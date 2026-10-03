@@ -214,3 +214,166 @@ def get_student_change_history(student, user):
 
     return masked_history
 
+
+def get_promotion_preview_summary(draft):
+    """
+    Computes preview summary metrics for a promotion draft (Section 4.9):
+    - Counts per outcome (promote, repeat, graduate, withdraw)
+    - Total eligible, total excluded
+    - List of blocking problems
+    - Per-grade summary breakdown
+    - Per-target-section capacity breakdown
+    """
+    from apps.students.models import (
+        PromotionDraftItem, PromotionOutcome, PromotionDraftItemFlag,
+        Enrollment, EnrollmentStatus
+    )
+    from apps.academics.models import GradeLevel, Section
+    from apps.students.promotion import compute_eligibility, validate_draft
+    from django.db.models import Count
+
+    items = list(draft.items.select_related(
+        'student', 'target_section__grade_level', 'source_enrollment__section__grade_level'
+    ))
+
+    count_promote = sum(1 for i in items if i.outcome == PromotionOutcome.PROMOTE)
+    count_repeat = sum(1 for i in items if i.outcome == PromotionOutcome.REPEAT)
+    count_graduate = sum(1 for i in items if i.outcome == PromotionOutcome.GRADUATE)
+    count_withdraw = sum(1 for i in items if i.outcome == PromotionOutcome.WITHDRAW)
+    count_flagged = sum(1 for i in items if i.flag != PromotionDraftItemFlag.NONE)
+    count_overrides = sum(1 for i in items if i.is_manual_override)
+
+    eligibility = compute_eligibility(draft.source_year, draft.target_year)
+    total_excluded = len(eligibility['excluded'])
+    blocking_problems = validate_draft(draft)
+
+    # Per-grade summaries (based on source grade level)
+    grade_map = {}
+    for item in items:
+        grade = item.source_enrollment.section.grade_level
+        if grade.id not in grade_map:
+            grade_map[grade.id] = {
+                'grade': grade,
+                'total': 0,
+                'promote': 0,
+                'repeat': 0,
+                'graduate': 0,
+                'withdraw': 0,
+                'flagged': 0
+            }
+        g_data = grade_map[grade.id]
+        g_data['total'] += 1
+        if item.outcome == PromotionOutcome.PROMOTE:
+            g_data['promote'] += 1
+        elif item.outcome == PromotionOutcome.REPEAT:
+            g_data['repeat'] += 1
+        elif item.outcome == PromotionOutcome.GRADUATE:
+            g_data['graduate'] += 1
+        elif item.outcome == PromotionOutcome.WITHDRAW:
+            g_data['withdraw'] += 1
+        if item.flag != PromotionDraftItemFlag.NONE:
+            g_data['flagged'] += 1
+
+    grade_summaries = sorted(grade_map.values(), key=lambda x: x['grade'].order)
+
+    # Per-target-section summaries
+    target_sections = list(
+        Section.objects.filter(
+            academic_year=draft.target_year,
+            is_active=True
+        ).select_related('grade_level').order_by('grade_level__order', 'name')
+    )
+
+    already_enrolled = dict(
+        Enrollment.objects.filter(
+            academic_year=draft.target_year,
+            section__in=target_sections,
+            status=EnrollmentStatus.ENROLLED
+        ).values('section_id').annotate(c=Count('id')).values_list('section_id', 'c')
+    )
+
+    draft_assigned = {}
+    for item in items:
+        if item.target_section_id:
+            draft_assigned[item.target_section_id] = draft_assigned.get(item.target_section_id, 0) + 1
+
+    section_summaries = []
+    for sec in target_sections:
+        enrolled = already_enrolled.get(sec.id, 0)
+        assigned = draft_assigned.get(sec.id, 0)
+        total = enrolled + assigned
+        section_summaries.append({
+            'section': sec,
+            'capacity': sec.capacity,
+            'already_enrolled': enrolled,
+            'draft_assigned': assigned,
+            'total': total,
+            'available': max(0, sec.capacity - total),
+            'is_over': total > sec.capacity
+        })
+
+    return {
+        'total_eligible': len(items),
+        'count_promote': count_promote,
+        'count_repeat': count_repeat,
+        'count_graduate': count_graduate,
+        'count_withdraw': count_withdraw,
+        'count_flagged': count_flagged,
+        'count_overrides': count_overrides,
+        'total_excluded': total_excluded,
+        'blocking_problems': blocking_problems,
+        'grade_summaries': grade_summaries,
+        'section_summaries': section_summaries,
+    }
+
+
+def get_promotion_draft_items_queryset(
+    draft, grade_id=None, outcome=None, flagged_only=False, search=None, overrides_only=False
+):
+    """
+    Returns filtered queryset of PromotionDraftItem for preview table (Section 4.9).
+    """
+    from apps.students.models import PromotionDraftItem, PromotionDraftItemFlag
+    qs = draft.items.select_related(
+        'student',
+        'target_section__grade_level',
+        'source_enrollment__section__grade_level'
+    )
+    if grade_id:
+        qs = qs.filter(source_enrollment__section__grade_level_id=grade_id)
+    if outcome:
+        qs = qs.filter(outcome=outcome)
+    if flagged_only:
+        qs = qs.exclude(flag=PromotionDraftItemFlag.NONE)
+    if overrides_only:
+        qs = qs.filter(is_manual_override=True)
+    if search:
+        search = search.strip()
+        qs = qs.filter(
+            Q(student__first_name__icontains=search) |
+            Q(student__last_name__icontains=search) |
+            Q(student__admission_number__icontains=search)
+        )
+    return qs.order_by('student__last_name', 'student__first_name', 'student__admission_number', 'student__id')
+
+
+def get_excluded_students(source_year, target_year, reason=None, search=None):
+    """
+    Returns list of excluded students with reason codes (Section 4.9).
+    """
+    from apps.students.promotion import compute_eligibility
+    eligibility = compute_eligibility(source_year, target_year)
+    excluded = eligibility['excluded']
+    if reason:
+        excluded = [e for e in excluded if e['reason'] == reason]
+    if search:
+        s = search.strip().lower()
+        excluded = [
+            e for e in excluded
+            if s in e['student'].first_name.lower()
+            or s in e['student'].last_name.lower()
+            or s in e['student'].admission_number.lower()
+        ]
+    return excluded
+
+
