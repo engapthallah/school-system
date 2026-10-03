@@ -85,9 +85,14 @@ class Student(BaseModel):
 
     @property
     def get_full_name(self):
+        class CallableString(str):
+            def __call__(self):
+                return str(self)
+
         if self.middle_name:
-            return f"{self.first_name} {self.middle_name} {self.last_name}"
-        return f"{self.first_name} {self.last_name}"
+            return CallableString(f"{self.first_name} {self.middle_name} {self.last_name}")
+        return CallableString(f"{self.first_name} {self.last_name}")
+
 
 
 class StudentStatusChange(BaseModel):

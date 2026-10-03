@@ -26,12 +26,25 @@ def register_rollback_blocker(blocker_func):
 
 
 def can_rollback_promotion(promotion_run):
-    """Check all registered rollback blockers."""
+    """
+    Check all registered rollback blockers (Section 5.3).
+    Returns:
+        (can_rollback: bool, reasons: list[str])
+    """
+    reasons = []
     for blocker in _ROLLBACK_BLOCKERS:
-        is_blocked, reason = blocker(promotion_run)
-        if is_blocked:
-            return False, reason
-    return True, ""
+        res = blocker(promotion_run)
+        if isinstance(res, tuple):
+            is_blocked, blocker_reason = res
+            if is_blocked:
+                if isinstance(blocker_reason, (list, tuple)):
+                    reasons.extend([r for r in blocker_reason if r])
+                elif blocker_reason:
+                    reasons.append(str(blocker_reason))
+        elif isinstance(res, bool) and res:
+            reasons.append("A registered rollback blocker prevented this rollback.")
+    return (len(reasons) == 0), reasons
+
 
 
 # Allowed Status Transitions Map
@@ -754,6 +767,9 @@ from apps.students.promotion import (
     bulk_change_student_status,
     execute_promotion,
     ROLLBACK_STATUS_TRANSITIONS,
+    check_run_conflicts,
+    check_can_rollback_run,
+    rollback_promotion,
 )
 
 

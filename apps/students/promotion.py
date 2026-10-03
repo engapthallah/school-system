@@ -1311,3 +1311,208 @@ def execute_promotion(draft_id, actor, request=None):
 
     return run
 
+
+def check_run_conflicts(run):
+    """
+    Built-in conflict checks using PromotionRunItem (Section 5.4):
+    Refuses if any student's current state differs from the state the run left them in:
+    - Target enrollment status changed, cancelled, or deleted
+    - Student status changed after the run
+    - Source enrollment modified after the run
+    Returns a list of human-readable conflict messages.
+    """
+    conflicts = []
+    items = run.items.select_related('student', 'target_enrollment', 'source_enrollment')
+
+    for item in items:
+        student = item.student
+
+        # 1. Target enrollment check
+        if item.target_enrollment:
+            te = item.target_enrollment
+            if te.status != EnrollmentStatus.ENROLLED:
+                conflicts.append(
+                    f"Student {student.get_full_name()} ({student.admission_number}): Target enrollment status is now '{te.get_status_display()}' (expected Enrolled)."
+                )
+
+        # 2. Student status check
+        if student.status != item.student_new_status:
+            conflicts.append(
+                f"Student {student.get_full_name()} ({student.admission_number}): Status changed from '{item.student_new_status}' to '{student.status}' after promotion."
+            )
+
+        # 3. Source enrollment check
+        se = item.source_enrollment
+        expected_source_status = (
+            EnrollmentStatus.COMPLETED if item.outcome in [PromotionOutcome.PROMOTE, PromotionOutcome.GRADUATE]
+            else EnrollmentStatus.REPEATED if item.outcome == PromotionOutcome.REPEAT
+            else EnrollmentStatus.WITHDRAWN
+        )
+        if se.status != expected_source_status:
+            conflicts.append(
+                f"Student {student.get_full_name()} ({student.admission_number}): Source enrollment status was changed from '{expected_source_status}' to '{se.status}'."
+            )
+
+    return conflicts
+
+
+def check_can_rollback_run(run):
+    """
+    Comprehensive rollback check combining rules 5.2, 5.3, and 5.4.
+    Returns:
+        (can_rollback: bool, errors: list[str])
+    """
+    errors = []
+
+    # 1. Already rolled back
+    if run.is_rolled_back or run.status == PromotionRunStatus.ROLLED_BACK:
+        errors.append("This promotion run has already been rolled back.")
+        return False, errors
+
+    # 2. Most recent active run rule (Section 5.2)
+    latest_active_run = PromotionRun.objects.filter(is_rolled_back=False).order_by('-executed_at').first()
+    if not latest_active_run or latest_active_run.id != run.id:
+        errors.append(
+            f"Only the most recent active promotion run can be rolled back. "
+            f"A newer run ({latest_active_run.source_year.name} -> {latest_active_run.target_year.name}) exists."
+        )
+
+    # 3. Registered rollback blockers (Section 5.3)
+    from apps.students.services import can_rollback_promotion
+    can_rb, blocker_reasons = can_rollback_promotion(run)
+    if not can_rb:
+        errors.extend(blocker_reasons)
+
+    # 4. Built-in conflict checks (Section 5.4)
+    conflicts = check_run_conflicts(run)
+    if conflicts:
+        errors.extend(conflicts)
+
+    return (len(errors) == 0), errors
+
+
+@transaction.atomic
+def rollback_promotion(run_id_or_obj, actor, reason, request=None):
+    """
+    Rolls back a promotion run in ONE atomic transaction (Section 5):
+    - Admin only; reason required
+    - Only most recent non-rolled-back run
+    - Runs all registered rollback blockers
+    - Runs built-in conflict checks
+    - Reopens source enrollments to previous status and end_date (with simple_history)
+    - Sets target enrollments to CANCELLED (with simple_history)
+    - Restores GRADUATED/WITHDRAWN students to ACTIVE using dedicated ROLLBACK transition (with simple_history)
+    - Sets run to ROLLED_BACK with rolled_back_by/at/reason
+    - Keeps draft EXECUTED
+    - Writes AuditEvent
+    Returns the rolled back PromotionRun.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN]):
+        raise ValidationError("Only an Admin can rollback a promotion run.")
+
+    if not reason or not reason.strip():
+        raise ValidationError("A reason is required to rollback a promotion run.")
+
+    run_id = run_id_or_obj.id if hasattr(run_id_or_obj, 'id') else run_id_or_obj
+    try:
+        run = PromotionRun.objects.select_for_update().select_related(
+            'source_year', 'target_year'
+        ).get(id=run_id)
+    except PromotionRun.DoesNotExist:
+        raise ValidationError("Promotion run not found.")
+
+    can_rb, errors = check_can_rollback_run(run)
+    if not can_rb:
+        raise ValidationError(
+            "Cannot rollback promotion run due to the following issues:\n" + "\n".join(errors)
+        )
+
+    items = list(run.items.select_related(
+        'student', 'source_enrollment', 'target_enrollment'
+    ))
+
+    rollback_reason_text = f"Promotion Rollback ({run.source_year.name} -> {run.target_year.name}): {reason.strip()}"
+
+    source_enrollments_to_restore = []
+    target_enrollments_to_cancel = []
+    students_to_restore = []
+
+    for item in items:
+        # a) Restore source enrollment
+        se = item.source_enrollment
+        se.status = item.source_previous_status
+        se.end_date = item.source_previous_end_date
+        source_enrollments_to_restore.append(se)
+
+        # b) Cancel target enrollment
+        if item.target_enrollment:
+            te = item.target_enrollment
+            te.status = EnrollmentStatus.CANCELLED
+            target_enrollments_to_cancel.append(te)
+
+        # c) Identify students needing status restoration (GRADUATED or WITHDRAWN -> ACTIVE)
+        if item.student_new_status in [StudentStatus.GRADUATED, StudentStatus.WITHDRAWN]:
+            students_to_restore.append(item.student)
+
+    # Apply bulk update with history
+    if source_enrollments_to_restore:
+        bulk_update_with_history(
+            source_enrollments_to_restore,
+            Enrollment,
+            ['status', 'end_date'],
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=rollback_reason_text
+        )
+
+    if target_enrollments_to_cancel:
+        bulk_update_with_history(
+            target_enrollments_to_cancel,
+            Enrollment,
+            ['status'],
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=rollback_reason_text
+        )
+
+    if students_to_restore:
+        bulk_change_student_status(
+            students_to_restore,
+            StudentStatus.ACTIVE,
+            reason=rollback_reason_text,
+            actor=actor,
+            transition_family="ROLLBACK",
+            request=request
+        )
+
+    # Update run
+    run.status = PromotionRunStatus.ROLLED_BACK
+    run.is_rolled_back = True
+    run.rolled_back_by = actor
+    run.rolled_back_at = timezone.now()
+    run.rollback_reason = reason.strip()
+    run.save(update_fields=[
+        'status', 'is_rolled_back', 'rolled_back_by', 'rolled_back_at',
+        'rollback_reason', 'updated_at'
+    ])
+
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_ROLLED_BACK',
+        actor=actor,
+        object_type='PromotionRun',
+        object_id=str(run.id),
+        metadata={
+            'source_year': run.source_year.name,
+            'target_year': run.target_year.name,
+            'reason': reason.strip(),
+            'promoted_count': run.promoted_count,
+            'repeated_count': run.repeated_count,
+            'graduated_count': run.graduated_count,
+            'withdrawn_count': run.withdrawn_count
+        }
+    )
+
+    return run
+
+
