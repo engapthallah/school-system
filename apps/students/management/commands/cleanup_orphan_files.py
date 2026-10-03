@@ -2,7 +2,7 @@ import os
 from django.core.management.base import BaseCommand
 from django.conf import settings
 from apps.students.models import StudentDocument, Student
-from apps.core.storage import PrivateFileSystemStorage
+from apps.core.storage import PrivateFileSystemStorage, UnsafeStoragePath, resolve_inside_root
 
 
 class Command(BaseCommand):
@@ -52,9 +52,13 @@ class Command(BaseCommand):
             for f in sorted(orphan_files):
                 self.stdout.write(f" - {f}")
                 if apply_changes:
-                    full_p = os.path.join(storage_root, f)
-                    if os.path.exists(full_p):
-                        os.remove(full_p)
+                    try:
+                        full_p = resolve_inside_root(storage_root, f)
+                    except UnsafeStoragePath as e:
+                        self.stdout.write(self.style.WARNING(f"   Skipped unsafe path (not deleted): {f} ({e})"))
+                        continue
+                    if full_p.is_file():
+                        full_p.unlink()
                         self.stdout.write(self.style.SUCCESS(f"   Deleted orphan file: {f}"))
 
         if missing_db_records:

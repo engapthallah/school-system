@@ -150,6 +150,13 @@ All student documents (Birth Certificates, Reports, Immunisations) and photo att
 - **Random UUID File Names**: Files are written with random UUID hex filenames to prevent path traversal and guessing attacks. Original filenames are sanitized and stored in database records (`StudentDocument`).
 - **Security Headers**: File downloads enforce `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, and `Cache-Control: private, no-store`.
 
+### PDF Active-Content Scan (best-effort only)
+Uploaded PDFs are rejected if their raw bytes contain `/JavaScript`, `/JS`, `/Launch`, `/OpenAction` or `/Encrypt`. This is a **best-effort byte heuristic, not a security boundary**. It does not parse the PDF, so it can be evaded, for example by:
+- placing the objects inside compressed object streams (`/ObjStm` with `/FlateDecode`), where the names never appear as plain bytes;
+- hex-escaping name characters, e.g. `/#4AavaScript` (which a PDF reader decodes to `/JavaScript`).
+
+The real protection is (1) the download headers above (`attachment` + `Content-Security-Policy: sandbox` + `nosniff`), which stop the browser from rendering the file inside the application, and (2) a real antivirus scanner connected through `scan_upload` (below).
+
 ### Antivirus Integration Hook (`scan_upload`)
 File uploads are passed through `scan_upload(content)` in `apps/students/services.py`. In local and standard deployments, this function is a no-op hook.
 

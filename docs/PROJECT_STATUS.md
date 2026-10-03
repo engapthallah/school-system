@@ -22,7 +22,7 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **89 automated tests, all passing** (verified below)
+- **119 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
@@ -110,8 +110,8 @@ cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hard
 | File-type detection via `libmagic` | **VERIFIED** | `magic.from_buffer()` call in `validate_and_process_upload()` (line 506) |
 | EXIF / GPS stripping on photos | **VERIFIED** | `ImageOps.exif_transpose()` + re-encode; test `test_photo_exif_gps_stripped` passes |
 | Photo auto-downscale to 1024px | **VERIFIED** | `img_reopen.thumbnail((1024, 1024))` in `validate_and_process_upload()`; test `test_image_pixel_limits_and_photo_downscaling` passes |
-| PDF active-content scan | **VERIFIED** | Markers `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt` checked (line 565–568) |
-| Path traversal protection | **VERIFIED** | `os.path.abspath()` + `startswith(root_path)` check; test `test_path_traversal_prohibited` passes |
+| PDF active-content scan | **WEAK (best-effort heuristic)** | Raw-byte search for `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt` in `validate_and_process_upload()`; evadable via compressed object streams and hex-escaped names (e.g. `/#4AavaScript`). Real protection: `attachment` + `sandbox` download headers and an antivirus (see README) |
+| Path traversal protection | **VERIFIED** | `resolve_inside_root()` in `apps/core/storage.py` (`Path.resolve()` + `is_relative_to()`, rejects absolute paths, `..` segments, NUL bytes and symlinks), used for upload, download, photo and orphan cleanup; tests `test_path_traversal_prohibited` and `tests/test_upload_safety.py::test_path_*`, `test_download_view_rejects_sibling_prefix_and_absolute_paths`, `test_photo_view_rejects_path_outside_root`, `test_cleanup_orphan_files_never_deletes_through_symlink` pass |
 | Per-student document limit (default 20) | **VERIFIED** | `MAX_STUDENT_DOCUMENTS` enforced; test `test_per_student_document_limit` passes |
 | Upload/download/archive/replace operations | **VERIFIED** | Service functions + URL routes; test `test_archive_and_replace_documents` passes |
 | Secure download headers | **VERIFIED** | `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: private, no-store`; test `test_download_response_headers` passes |
@@ -227,8 +227,8 @@ Plus all Django/third-party migrations (admin, auth, axes, contenttypes, session
 | **CSRF enforcement on HTMX** | POST endpoints require CSRF | Test `test_csrf_htmx_post_endpoints_enforce_csrf` passes |
 | **IDOR protection** | Parents cannot access profiles, rosters, status changes, or CSV exports of non-linked students | Test `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` passes |
 | **Decompression bomb guard** | `MAX_IMAGE_PIXELS = 60_000_000` (60 MP default, configurable) | `base.py` line 151 |
-| **Path traversal guard** | `os.path.abspath()` comparison after file save | `apps/students/services.py` lines 576–580 |
-| **PDF active-content scan** | Rejects PDFs containing `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt` | `apps/students/services.py` lines 565–568 |
+| **Path traversal guard** | **VERIFIED.** `resolve_inside_root()` (`apps/core/storage.py`): resolved-path containment with `is_relative_to()`; rejects absolute paths, `..` segments, NUL bytes, symlinks and sibling-prefix directories (`private_media_evil`) | Called in `apps/students/services.py` (upload, before and after save), `apps/students/views.py` (document download, photo), `cleanup_orphan_files.py` (before delete); `tests/test_upload_safety.py` path tests pass |
+| **PDF active-content scan** | **WEAK (best-effort heuristic).** Rejects PDFs whose raw bytes contain `/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/Encrypt`; evadable via compressed object streams and hex-escaped names | `apps/students/services.py` `validate_and_process_upload()`; README "PDF Active-Content Scan (best-effort only)" |
 | **Session security** | 30-min timeout, throttled writes (1/min), `SESSION_COOKIE_SECURE` in prod | `base.py` lines 112–114; `prod.py` line 45 |
 | **Security headers (prod)** | `X-Frame-Options: DENY`, `SECURE_BROWSER_XSS_FILTER`, `SECURE_CONTENT_TYPE_NOSNIFF`, `CSRF_COOKIE_SECURE` | `prod.py` lines 42–46 |
 
@@ -328,7 +328,7 @@ tests/test_ui_polish.py::test_school_name_identity_context_processor PASSED
 tests/test_concurrency.py::test_concurrent_section_enrollment_last_seat PASSED
 tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 
-======================= 89 passed in 323.95s (0:05:23) ========================
+======================= 119 passed in 280.97s (0:04:40) =======================
 ```
 
 ### Test Distribution
@@ -346,7 +346,8 @@ tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 | `test_students.py` | 12 | Counter, scoping, status lifecycle, enrollment, guardian accounts, DB constraints, capacity overrides |
 | `test_ui_polish.py` | 5 | Sidebar, breadcrumbs, empty states, table columns, school name |
 | `test_concurrency.py` | 2 | Concurrent enrollment, concurrent admission numbers |
-| **Total** | **86** | |
+| `test_upload_safety.py` | 30 | Resolved-path containment (sibling prefix, `..`, absolute, symlink, NUL), serve/delete call sites, explicit image pixel limit |
+| **Total** | **119** | |
 
 ### What Is NOT Tested
 
@@ -545,7 +546,7 @@ school system/
 │   ├── css/input.css   # Tailwind source (3 KB)
 │   ├── css/styles.css  # Compiled Tailwind output (41 KB)
 │   └── js/             # app.js (1 KB), vendor/htmx.min.js (50 KB), vendor/alpine.min.js (45 KB)
-├── tests/              # 12 test files, 85 tests total
+├── tests/              # 12 test files, 119 tests total
 ├── requirements/       # base.txt (10 packages), dev.txt (+3 dev packages)
 ├── docs/               # PROJECT_BRIEF.md, PROJECT_STATUS.md
 ├── docker-compose.yml  # 4 services: db, redis, web, celery_worker

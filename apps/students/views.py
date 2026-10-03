@@ -13,7 +13,7 @@ from apps.accounts.services import record_auth_event
 from apps.accounts.models import AuthEvent
 from apps.academics.models import Section, AcademicYear, GradeLevel
 from apps.core.services import record_audit_event
-from apps.core.storage import PrivateFileSystemStorage
+from apps.core.storage import PrivateFileSystemStorage, UnsafeStoragePath, resolve_inside_root
 from apps.students.models import Student, Guardian, StudentGuardian, Enrollment, EnrollmentStatus, StudentStatus, StudentDocument
 from apps.students.selectors import (
     students_visible_to, guardians_visible_to, get_student_field_allowlist,
@@ -251,10 +251,9 @@ class ServeStudentDocumentView(LoginRequiredMixin, View):
             return HttpResponseForbidden("Permission denied.")
 
         storage = PrivateFileSystemStorage()
-        import os
-        full_path = os.path.abspath(storage.path(doc.file_path))
-        root_path = os.path.abspath(storage.location)
-        if not full_path.startswith(root_path) or ".." in doc.file_path:
+        try:
+            resolved_path = resolve_inside_root(storage.location, doc.file_path)
+        except UnsafeStoragePath:
             record_auth_event(
                 request,
                 AuthEvent.EVENT_PERMISSION_DENIED,
@@ -263,11 +262,10 @@ class ServeStudentDocumentView(LoginRequiredMixin, View):
             )
             return HttpResponseForbidden("Path traversal attempt prohibited.")
 
-        if not storage.exists(doc.file_path):
+        if not resolved_path.is_file():
             raise Http404("Document file not found in storage.")
 
-
-        file_obj = storage.open(doc.file_path, 'rb')
+        file_obj = resolved_path.open('rb')
         response = FileResponse(file_obj, content_type=doc.detected_content_type or 'application/octet-stream')
 
         clean_filename = sanitize_filename(doc.original_filename)
@@ -305,8 +303,21 @@ class ServeStudentPhotoView(LoginRequiredMixin, View):
         student = get_object_or_404(Student, id=pk)
         storage = PrivateFileSystemStorage()
 
-        if student.photo and student.photo.name and storage.exists(student.photo.name):
-            file_obj = storage.open(student.photo.name, 'rb')
+        resolved_photo = None
+        if student.photo and student.photo.name:
+            try:
+                resolved_photo = resolve_inside_root(storage.location, student.photo.name)
+            except UnsafeStoragePath:
+                record_auth_event(
+                    request,
+                    AuthEvent.EVENT_PERMISSION_DENIED,
+                    user=request.user,
+                    details={'action': 'path_traversal_prohibited', 'file_path': student.photo.name}
+                )
+                return HttpResponseForbidden("Path traversal attempt prohibited.")
+
+        if resolved_photo is not None and resolved_photo.is_file():
+            file_obj = resolved_photo.open('rb')
             import magic
             content = file_obj.read()
             file_obj.seek(0)

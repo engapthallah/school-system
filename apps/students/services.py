@@ -460,10 +460,29 @@ import os
 import io
 import uuid
 import hashlib
+import warnings
 import magic
 from PIL import Image, ImageOps
 from django.core.files.base import ContentFile
-from apps.core.storage import PrivateFileSystemStorage
+from apps.core.storage import PrivateFileSystemStorage, UnsafeStoragePath, resolve_inside_root
+
+
+def check_image_pixel_limit(content):
+    """Reject an image whose header dimensions exceed settings.MAX_IMAGE_PIXELS.
+
+    Image.open() is lazy: it parses the header only, so the size is known before any pixel
+    data is decoded. The process-wide Image.MAX_IMAGE_PIXELS is never modified. Must be
+    called inside a warnings.catch_warnings() block that escalates DecompressionBombWarning.
+    """
+    max_pixels = int(getattr(settings, 'MAX_IMAGE_PIXELS', 60_000_000))
+    with Image.open(io.BytesIO(content)) as probe:
+        width, height = probe.size
+    if width * height > max_pixels:
+        raise ValidationError(
+            f"Image of {width}x{height} ({width * height:,} pixels) exceeds max pixels "
+            f"limit of {max_pixels:,}."
+        )
+    return width, height
 
 
 def scan_upload(content):
@@ -528,34 +547,43 @@ def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
     if ext not in allowed_exts_for_mime:
         raise ValidationError(f"File extension '{ext}' does not match detected content type '{detected_mime}'.")
 
-    # 3. Image validation & EXIF stripping for photos / decompression bomb protection
+    # 3. Image validation & EXIF stripping for photos / decompression bomb protection.
+    # Pillow's DecompressionBombWarning is escalated to an error for every decode step.
+    # LOAD_TRUNCATED_IMAGES is deliberately left at its default (False).
     if detected_mime in ['image/jpeg', 'image/png']:
-        try:
-            max_pixels = getattr(settings, 'MAX_IMAGE_PIXELS', 60_000_000)
-            Image.MAX_IMAGE_PIXELS = max_pixels  # Decompression bomb guard (60 MP default)
-            img = Image.open(io.BytesIO(content))
-            img.verify()
-        except Exception as e:
-            raise ValidationError(f"Invalid or corrupted image file (exceeds max pixels or format error): {str(e)}")
-
-        if category == 'PHOTO':
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
             try:
-                img_reopen = Image.open(io.BytesIO(content))
-                img_reopen = ImageOps.exif_transpose(img_reopen)
-                
-                # Downscale photo to at most 1024 px on longest side
-                if max(img_reopen.width, img_reopen.height) > 1024:
-                    img_reopen.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-
-                output = io.BytesIO()
-                fmt = 'PNG' if detected_mime == 'image/png' else 'JPEG'
-                if fmt == 'JPEG' and img_reopen.mode in ('RGBA', 'P'):
-                    img_reopen = img_reopen.convert('RGB')
-                
-                img_reopen.save(output, format=fmt, quality=90)
-                content = output.getvalue()
+                check_image_pixel_limit(content)  # header only, before verify()/decode
+                with Image.open(io.BytesIO(content)) as img:
+                    img.verify()
+            except ValidationError:
+                raise
+            except (Image.DecompressionBombWarning, Image.DecompressionBombError) as e:
+                raise ValidationError(f"Image exceeds max pixels (decompression bomb guard): {str(e)}")
             except Exception as e:
-                raise ValidationError(f"Failed to re-encode image file: {str(e)}")
+                raise ValidationError(f"Invalid or corrupted image file (format error): {str(e)}")
+
+            if category == 'PHOTO':
+                try:
+                    img_reopen = Image.open(io.BytesIO(content))
+                    img_reopen = ImageOps.exif_transpose(img_reopen)
+
+                    # Downscale photo to at most 1024 px on longest side
+                    if max(img_reopen.width, img_reopen.height) > 1024:
+                        img_reopen.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+
+                    output = io.BytesIO()
+                    fmt = 'PNG' if detected_mime == 'image/png' else 'JPEG'
+                    if fmt == 'JPEG' and img_reopen.mode in ('RGBA', 'P'):
+                        img_reopen = img_reopen.convert('RGB')
+
+                    img_reopen.save(output, format=fmt, quality=90)
+                    content = output.getvalue()
+                except (Image.DecompressionBombWarning, Image.DecompressionBombError) as e:
+                    raise ValidationError(f"Image exceeds max pixels (decompression bomb guard): {str(e)}")
+                except Exception as e:
+                    raise ValidationError(f"Failed to re-encode image file: {str(e)}")
 
     # 4. PDF validation & security scan
     elif detected_mime == 'application/pdf':
@@ -570,12 +598,16 @@ def validate_and_process_upload(uploaded_file, category='DOCUMENT'):
     # 5. Save to private storage with random UUID filename
     storage = PrivateFileSystemStorage()
     uuid_filename = f"{uuid.uuid4().hex}{ext}"
+    try:
+        resolve_inside_root(storage.location, uuid_filename)
+    except UnsafeStoragePath:
+        raise ValidationError("Path traversal attempt detected in storage path.")
     saved_rel_path = storage.save(uuid_filename, ContentFile(content))
 
-    # Safe join verification: ensure path stays strictly inside root location
-    full_path = os.path.abspath(storage.path(saved_rel_path))
-    root_path = os.path.abspath(storage.location)
-    if not full_path.startswith(root_path):
+    # Containment verification on the name the storage actually used
+    try:
+        resolve_inside_root(storage.location, saved_rel_path)
+    except UnsafeStoragePath:
         storage.delete(saved_rel_path)
         raise ValidationError("Path traversal attempt detected in storage path.")
 
