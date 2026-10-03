@@ -1,0 +1,7 @@
+*.md text diff eol=lf
+*.py text diff eol=lf
+*.txt text diff eol=lf
+*.yml text diff eol=lf
+*.html text diff eol=lf
+*.css text diff eol=lf
+*.js text diff eol=lf

@@ -22,7 +22,7 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **86 automated tests, all passing** (verified below)
+- **89 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
@@ -220,6 +220,9 @@ Plus all Django/third-party migrations (admin, auth, axes, contenttypes, session
 | **Production fail-fast** | `prod.py` raises `ImproperlyConfigured` if `SECRET_KEY` is missing/insecure or `ALLOWED_HOSTS` is empty | Test `test_production_settings_fails_without_secret_key` passes |
 | **Seed command guard** | `seed_data` refuses to run when `DEBUG=False` | Test `test_seed_data_refuses_when_debug_false` passes |
 | **Docker loopback binding & network isolation** | Published ports bound to loopback (127.0.0.1) only (PostgreSQL: `127.0.0.1:5432:5432`, Web: `127.0.0.1:8000:8000`); Redis & Celery publish no ports | `docker-compose.yml` lines 15, 37; tests `test_docker_exposure_no_db_redis_on_all_interfaces`, `test_docker_exposure_validator_meta_tests` pass |
+| **Docker private_data named volume** | Named volume `private_data` mounted at `/app/private_media` on `web` service isolates uploaded student documents and photos in Docker-managed storage with permissions assigned to `appuser` before container user drop | `docker-compose.yml` lines 34, 52, 92; `Dockerfile` line 28; test `test_docker_compose_private_data_and_redis_urls` passes |
+| **Container network env isolation** | `REDIS_URL=redis://redis:6379/0`, `CELERY_BROKER_URL=redis://redis:6379/0`, and `POSTGRES_HOST=db` set explicitly in `docker-compose.yml` so host-side `.env` files using `localhost` do not break containerized inter-service networking | `docker-compose.yml` lines 46–49, 77–80; test `test_docker_compose_private_data_and_redis_urls` passes |
+| **Explicit .venv Python interpreter** | Strict requirement to invoke all Python, pip, and pytest commands via `.\.venv\Scripts\python.exe` to ensure virtual environment package isolation | `README.md` Developer Rules; `docs/PROJECT_BRIEF.md` Section 1 |
 | **Non-root container** | `appuser` UID 1000 | `Dockerfile` lines 18–19, 30 |
 | **CSRF enforcement on HTMX** | POST endpoints require CSRF | Test `test_csrf_htmx_post_endpoints_enforce_csrf` passes |
 | **IDOR protection** | Parents cannot access profiles, rosters, status changes, or CSV exports of non-linked students | Test `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` passes |
@@ -325,7 +328,7 @@ tests/test_ui_polish.py::test_school_name_identity_context_processor PASSED
 tests/test_concurrency.py::test_concurrent_section_enrollment_last_seat PASSED
 tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 
-======================= 86 passed in 227.27s (0:03:47) ========================
+======================= 89 passed in 323.95s (0:05:23) ========================
 ```
 
 ### Test Distribution
@@ -334,7 +337,7 @@ tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 |:---|:---|:---|
 | `test_academics.py` | 12 | Academic structure CRUD, constraints, permissions |
 | `test_auth.py` | 6 | Login, lockout, password change, signup block |
-| `test_config.py` | 3 | Seed guard, prod settings, Docker exposure |
+| `test_config.py` | 6 | Seed guard, prod settings, Docker exposure & volume/network tests |
 | `test_part_a_hardening.py` | 19 | IDOR, CSRF, N+1, CSV injection, audit triggers, phone normalization, image limits, path traversal, capacity overrides |
 | `test_permissions.py` | 4 | Role checks, superuser bypass, decorator |
 | `test_permissions_matrix.py` | 3 | Full permission matrix, field allowlists, accountant visibility |

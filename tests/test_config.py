@@ -94,3 +94,123 @@ def test_docker_exposure_validator_meta_tests():
             }
         })
 
+
+def validate_compose_volumes_and_networking(compose_data):
+    """Validates that:
+    1. 'private_data' is declared under top-level 'volumes'.
+    2. 'web' service mounts the named volume 'private_data' at '/app/private_media'.
+    3. 'web' and 'celery_worker' services configure REDIS_URL and CELERY_BROKER_URL pointing to the host 'redis'.
+    """
+    volumes = compose_data.get('volumes') or {}
+    if 'private_data' not in volumes:
+        raise AssertionError("Top-level 'volumes' must declare 'private_data'.")
+
+    services = compose_data.get('services', {})
+    web_cfg = services.get('web', {})
+    web_vols = web_cfg.get('volumes', [])
+
+    has_private_data_mount = any(
+        vol == 'private_data:/app/private_media' or
+        (isinstance(vol, dict) and vol.get('source') == 'private_data' and vol.get('target') == '/app/private_media')
+        for vol in web_vols
+    )
+    if not has_private_data_mount:
+        raise AssertionError("Service 'web' must mount named volume 'private_data' at '/app/private_media'.")
+
+    for s_name in ('web', 'celery_worker'):
+        s_cfg = services.get(s_name, {})
+        env = s_cfg.get('environment', {})
+        env_dict = {}
+        if isinstance(env, list):
+            for item in env:
+                if '=' in item:
+                    k, v = item.split('=', 1)
+                    env_dict[k] = v
+        elif isinstance(env, dict):
+            env_dict = env
+
+        for key in ('REDIS_URL', 'CELERY_BROKER_URL'):
+            val = env_dict.get(key, '')
+            if not val or '://redis:' not in val:
+                raise AssertionError(
+                    f"Service '{s_name}' must configure '{key}' pointing to host 'redis' (found: '{val}')."
+                )
+
+
+def test_docker_compose_private_data_and_redis_urls():
+    """Test docker-compose.yml: private_data volume mount on web, top-level declaration, and redis URLs."""
+    import yaml
+    from pathlib import Path
+    compose_path = Path(__file__).resolve().parent.parent / 'docker-compose.yml'
+    with open(compose_path, 'r', encoding='utf-8') as f:
+        compose_data = yaml.safe_load(f)
+
+    validate_compose_volumes_and_networking(compose_data)
+
+
+def test_docker_compose_private_data_validator_meta_tests():
+    """Meta-test: proves validate_compose_volumes_and_networking rejects missing volumes or bad redis URLs."""
+    # Rejects missing top-level volume
+    with pytest.raises(AssertionError, match="Top-level 'volumes' must declare 'private_data'"):
+        validate_compose_volumes_and_networking({
+            'volumes': {'postgres_data': None},
+            'services': {
+                'web': {
+                    'volumes': ['private_data:/app/private_media'],
+                    'environment': {
+                        'REDIS_URL': 'redis://redis:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                },
+                'celery_worker': {
+                    'environment': {
+                        'REDIS_URL': 'redis://redis:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                }
+            }
+        })
+
+    # Rejects missing web volume mount
+    with pytest.raises(AssertionError, match="Service 'web' must mount named volume 'private_data'"):
+        validate_compose_volumes_and_networking({
+            'volumes': {'private_data': None},
+            'services': {
+                'web': {
+                    'volumes': ['.:/app'],
+                    'environment': {
+                        'REDIS_URL': 'redis://redis:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                },
+                'celery_worker': {
+                    'environment': {
+                        'REDIS_URL': 'redis://redis:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                }
+            }
+        })
+
+    # Rejects invalid REDIS_URL not pointing to 'redis'
+    with pytest.raises(AssertionError, match="Service 'web' must configure 'REDIS_URL' pointing to host 'redis'"):
+        validate_compose_volumes_and_networking({
+            'volumes': {'private_data': None},
+            'services': {
+                'web': {
+                    'volumes': ['private_data:/app/private_media'],
+                    'environment': {
+                        'REDIS_URL': 'redis://localhost:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                },
+                'celery_worker': {
+                    'environment': {
+                        'REDIS_URL': 'redis://redis:6379/0',
+                        'CELERY_BROKER_URL': 'redis://redis:6379/0',
+                    }
+                }
+            }
+        })
+
+

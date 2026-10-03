@@ -18,6 +18,7 @@ This document is the persistent memory and single source of truth for the projec
 4. **Decision Log Authority**: Never contradict decisions recorded in the **Decision Log** without explicit user permission.
 5. **Zero Speculation**: Record ONLY what is explicitly stated in this document. Never invent quantitative metrics, fee structures, curriculum details, or third-party integrations. Anything unconfirmed must be placed in **Open Questions** marked as `TBD`.
 6. **No Secret Leaks**: Never commit real credentials, secret keys, API tokens, or personal identifiers into this file or repository.
+7. **Explicit Python Interpreter**: For EVERY Python, pip, and pytest command, use the explicit interpreter `.\.venv\Scripts\python.exe` (e.g. `.\.venv\Scripts\python.exe -m pytest`). Never use bare `python`, `pip`, or `pytest`.
 
 ---
 
@@ -200,6 +201,8 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | Platform-Conditional Magic Dependency | Pinned `python-magic` on POSIX/Linux (`sys_platform != "win32"`) and `python-magic-bin` on Windows (`sys_platform == "win32"`), with `libmagic1` system package installed in Docker runtime image. |
 | **2026-10-02** | Accountant Student Visibility Scoping | Accountant role sees basic identity and guardian contact information for all students with status != `APPLICANT` (including `SUSPENDED` and `TRANSFERRED` for fee arrears tracking in Phase 4), with medical alerts, internal notes, national ID numbers, and document access strictly blocked. |
 | **2026-10-02** | Standardized Virtual Environment (`.venv`) | Standardized virtual environment folder convention on `.venv` across all documentation and local run instructions. |
+| **2026-10-03** | Named Docker Volume for Private Media (`private_data`) | Declared named volume `private_data` mounted at `/app/private_media` for `web` service (overriding the `.:/app` bind mount) to isolate uploaded student media files in Docker-managed storage with directory created and permissions set to `appuser` before container user drop. |
+| **2026-10-03** | Container-versus-Host Network Environment Configuration | Set `REDIS_URL=redis://redis:6379/0`, `CELERY_BROKER_URL=redis://redis:6379/0`, and `POSTGRES_HOST=db` explicitly in `docker-compose.yml` service environment blocks so host-side `.env` files configured for host development (`localhost`) cannot break containerized inter-service networking. |
 
 ---
 

@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -r requirements/dev.txt
 
 # Copy application files and fix permissions
 COPY . /app/
-RUN chown -R appuser:appgroup /app
+RUN mkdir -p /app/private_media && chown -R appuser:appgroup /app
 
 # Switch to non-root user
 USER appuser

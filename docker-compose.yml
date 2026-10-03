@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:16-alpine
@@ -33,6 +31,7 @@ services:
     command: python manage.py runserver 0.0.0.0:8000
     volumes:
       - .:/app
+      - private_data:/app/private_media
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
@@ -46,10 +45,11 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_HOST=db
       - POSTGRES_PORT=5432
-      - REDIS_URL=${REDIS_URL}
-      - CELERY_BROKER_URL=${CELERY_BROKER_URL}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
       - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.dev}
       - SCHOOL_NAME=${SCHOOL_NAME}
+      - PRIVATE_MEDIA_ROOT=/app/private_media
     depends_on:
       - db
       - redis
@@ -76,10 +76,11 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_HOST=db
       - POSTGRES_PORT=5432
-      - REDIS_URL=${REDIS_URL}
-      - CELERY_BROKER_URL=${CELERY_BROKER_URL}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
       - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.dev}
       - SCHOOL_NAME=${SCHOOL_NAME}
+      - PRIVATE_MEDIA_ROOT=/app/private_media
     depends_on:
       - db
       - redis
@@ -88,6 +89,7 @@ services:
 
 volumes:
   postgres_data:
+  private_data:
 
 networks:
   school_net:
