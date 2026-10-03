@@ -4,15 +4,34 @@ from django.db import transaction
 from django.db.models import Q, Count, Prefetch
 from django.core.exceptions import ValidationError
 
+from django.utils import timezone
+from simple_history.utils import bulk_create_with_history, bulk_update_with_history
+
 from apps.core.services import record_audit_event
 from apps.accounts.permissions import RoleCode, user_has_any_role
 from apps.academics.models import AcademicYear, GradeLevel, Section
 from apps.students.models import (
-    Student, Enrollment, EnrollmentStatus, StudentStatus,
+    Student, Enrollment, EnrollmentStatus, StudentStatus, StudentStatusChange,
     PromotionDraft, PromotionDraftStatus, PromotionDraftItem,
     PromotionOutcome, PromotionDraftItemFlag, PromotionRun,
-    PromotionRunStatus
+    PromotionRunStatus, PromotionRunItem
 )
+
+# Status Transition Maps
+ALLOWED_STATUS_TRANSITIONS = {
+    StudentStatus.APPLICANT: [StudentStatus.ACTIVE, StudentStatus.WITHDRAWN],
+    StudentStatus.ACTIVE: [StudentStatus.SUSPENDED, StudentStatus.TRANSFERRED, StudentStatus.GRADUATED, StudentStatus.WITHDRAWN],
+    StudentStatus.SUSPENDED: [StudentStatus.ACTIVE, StudentStatus.WITHDRAWN, StudentStatus.TRANSFERRED],
+    StudentStatus.WITHDRAWN: [StudentStatus.ACTIVE],
+    StudentStatus.TRANSFERRED: [StudentStatus.ACTIVE],
+    StudentStatus.GRADUATED: [],
+}
+
+ROLLBACK_STATUS_TRANSITIONS = {
+    StudentStatus.GRADUATED: [StudentStatus.ACTIVE],
+    StudentStatus.WITHDRAWN: [StudentStatus.ACTIVE],
+}
+
 
 
 class ExclusionReason:
@@ -958,3 +977,337 @@ def discard_promotion_draft(draft, actor, request=None):
     )
 
     return draft
+
+
+def get_source_enrollment_close_date(source_year):
+    """
+    Returns closing end_date for source year enrollments (Section 2.6):
+    If source_year has already ended (end_date <= today), use source_year.end_date.
+    Otherwise, use today's date.
+    """
+    today = timezone.now().date()
+    return source_year.end_date if source_year.end_date <= today else today
+
+
+def bulk_change_student_status(
+    students,
+    new_status,
+    reason,
+    actor,
+    transition_family="NORMAL",
+    request=None
+):
+    """
+    Bulk-friendly internal function for status changes (Section 4.7):
+    - Validates transitions using NORMAL or ROLLBACK transition family
+    - Updates student statuses with simple_history tracking
+    - Records StudentStatusChange rows
+    - Returns a dict mapping student_id -> created StudentStatusChange row
+    """
+    if not students:
+        return {}
+
+    allowed_map = ROLLBACK_STATUS_TRANSITIONS if transition_family == "ROLLBACK" else ALLOWED_STATUS_TRANSITIONS
+
+    status_changes = []
+    students_to_update = []
+
+    for student in students:
+        old_status = student.status
+        if old_status == new_status:
+            continue
+
+        allowed = allowed_map.get(old_status, [])
+        if new_status not in allowed:
+            raise ValidationError(
+                f"Invalid {transition_family} status transition from {old_status} to {new_status} for student {student}."
+            )
+
+        student.status = new_status
+        students_to_update.append(student)
+
+        status_changes.append(
+            StudentStatusChange(
+                student=student,
+                old_status=old_status,
+                new_status=new_status,
+                reason=reason,
+                actor=actor
+            )
+        )
+
+    if students_to_update:
+        bulk_update_with_history(
+            students_to_update,
+            Student,
+            ['status'],
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=reason
+        )
+
+    if status_changes:
+        created_changes = StudentStatusChange.objects.bulk_create(status_changes, batch_size=1000)
+        return {c.student_id: c for c in created_changes}
+
+    return {}
+
+
+@transaction.atomic
+def execute_promotion(draft_id, actor, request=None):
+    """
+    Executes a promotion draft in ONE atomic transaction (Section 4.6):
+    a) Lock draft row with select_for_update; refuse if not OPEN (idempotency guard)
+    b) Recompute world fingerprint; refuse if data changed since preview
+    c) Lock target sections in deterministic id order, and students with select_for_update;
+       re-validate everything under the locks
+    d) Apply bulk operations only:
+       - close source enrollments with simple_history
+       - bulk create target enrollments with simple_history
+       - update student statuses for GRADUATE and WITHDRAW with simple_history and StudentStatusChange
+    e) Create PromotionRun and all PromotionRunItem rows, mark draft EXECUTED and link it,
+       write AuditEvent
+    f) Any exception rolls back everything atomically.
+    Returns the created PromotionRun.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
+        raise ValidationError("Only Admin or Head Teacher can execute student promotion.")
+
+    # a) Lock draft row
+    try:
+        draft = PromotionDraft.objects.select_for_update().select_related(
+            'source_year', 'target_year'
+        ).get(id=draft_id)
+    except PromotionDraft.DoesNotExist:
+        raise ValidationError("Promotion draft not found.")
+
+    if draft.status != PromotionDraftStatus.OPEN:
+        if draft.status == PromotionDraftStatus.EXECUTED:
+            raise ValidationError("This promotion draft has already been executed.")
+        raise ValidationError(f"Cannot execute promotion draft in status {draft.status}.")
+
+    # b) Recompute world fingerprint
+    current_fingerprint = compute_world_fingerprint(draft.source_year, draft.target_year)
+    if current_fingerprint != draft.world_fingerprint:
+        raise ValidationError("Data changed since the preview was created. Please refresh the preview.")
+
+    # c) Lock target sections in deterministic id order, and students
+    items = list(draft.items.select_related(
+        'student', 'target_section__grade_level', 'source_enrollment__section__grade_level'
+    ))
+
+    target_section_ids = sorted(list({
+        item.target_section_id for item in items if item.target_section_id
+    }))
+
+    if target_section_ids:
+        # Lock sections in deterministic order
+        locked_sections = {
+            s.id: s
+            for s in Section.objects.select_for_update().filter(id__in=target_section_ids).order_by('id')
+        }
+    else:
+        locked_sections = {}
+
+    student_ids = sorted([item.student_id for item in items])
+    locked_students = {
+        s.id: s
+        for s in Student.objects.select_for_update().filter(id__in=student_ids).order_by('id')
+    }
+
+    # Re-validate everything under the locks
+    blocking_problems = validate_draft(draft)
+    if blocking_problems:
+        raise ValidationError(
+            "Cannot execute promotion due to blocking problems:\n" + "\n".join(blocking_problems)
+        )
+
+    # d) Apply bulk operations
+    close_end_date = get_source_enrollment_close_date(draft.source_year)
+    run_reason = f"Yearly promotion {draft.source_year.name} -> {draft.target_year.name}"
+
+    source_enrollments_to_update = []
+    target_enrollments_to_create = []
+    graduated_students = []
+    withdrawn_students = []
+
+    target_enrollment_student_map = {}
+
+    promoted_count = 0
+    repeated_count = 0
+    graduated_count = 0
+    withdrawn_count = 0
+
+    item_prev_state = {}
+
+    for item in items:
+        student = locked_students[item.student_id]
+        se = item.source_enrollment
+
+        item_prev_state[item.student_id] = {
+            'source_previous_status': se.status,
+            'source_previous_end_date': se.end_date,
+            'student_previous_status': student.status,
+        }
+
+        if item.outcome == PromotionOutcome.PROMOTE:
+            promoted_count += 1
+            se.status = EnrollmentStatus.COMPLETED
+            se.end_date = close_end_date
+            source_enrollments_to_update.append(se)
+
+            target_en = Enrollment(
+                student=student,
+                academic_year=draft.target_year,
+                section=item.target_section,
+                status=EnrollmentStatus.ENROLLED,
+                start_date=draft.target_year.start_date
+            )
+            target_enrollments_to_create.append(target_en)
+
+        elif item.outcome == PromotionOutcome.REPEAT:
+            repeated_count += 1
+            se.status = EnrollmentStatus.REPEATED
+            se.end_date = close_end_date
+            source_enrollments_to_update.append(se)
+
+            target_en = Enrollment(
+                student=student,
+                academic_year=draft.target_year,
+                section=item.target_section,
+                status=EnrollmentStatus.ENROLLED,
+                start_date=draft.target_year.start_date
+            )
+            target_enrollments_to_create.append(target_en)
+
+        elif item.outcome == PromotionOutcome.GRADUATE:
+            graduated_count += 1
+            se.status = EnrollmentStatus.COMPLETED
+            se.end_date = close_end_date
+            source_enrollments_to_update.append(se)
+            graduated_students.append(student)
+
+        elif item.outcome == PromotionOutcome.WITHDRAW:
+            withdrawn_count += 1
+            se.status = EnrollmentStatus.WITHDRAWN
+            se.end_date = close_end_date
+            source_enrollments_to_update.append(se)
+            withdrawn_students.append(student)
+
+    # 1. Bulk update source enrollments with history
+    if source_enrollments_to_update:
+        bulk_update_with_history(
+            source_enrollments_to_update,
+            Enrollment,
+            ['status', 'end_date'],
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=run_reason
+        )
+
+    # 2. Bulk create target enrollments with history
+    if target_enrollments_to_create:
+        created_target_enrollments = bulk_create_with_history(
+            target_enrollments_to_create,
+            Enrollment,
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=run_reason
+        )
+        for en in created_target_enrollments:
+            target_enrollment_student_map[en.student_id] = en
+
+    # 3. Status changes for GRADUATE and WITHDRAW
+    status_changes_map = {}
+    if graduated_students:
+        sc_grad = bulk_change_student_status(
+            graduated_students,
+            StudentStatus.GRADUATED,
+            reason=run_reason,
+            actor=actor,
+            transition_family="NORMAL",
+            request=request
+        )
+        status_changes_map.update(sc_grad)
+
+    if withdrawn_students:
+        sc_with = bulk_change_student_status(
+            withdrawn_students,
+            StudentStatus.WITHDRAWN,
+            reason=run_reason,
+            actor=actor,
+            transition_family="NORMAL",
+            request=request
+        )
+        status_changes_map.update(sc_with)
+
+    # e) Create PromotionRun and PromotionRunItem rows
+    run = PromotionRun.objects.create(
+        source_year=draft.source_year,
+        target_year=draft.target_year,
+        executed_by=actor,
+        status=PromotionRunStatus.COMPLETED,
+        is_rolled_back=False,
+        promoted_count=promoted_count,
+        repeated_count=repeated_count,
+        graduated_count=graduated_count,
+        withdrawn_count=withdrawn_count,
+        summary={
+            'promoted': promoted_count,
+            'repeated': repeated_count,
+            'graduated': graduated_count,
+            'withdrawn': withdrawn_count,
+            'total_students': len(items),
+            'draft_id': str(draft.id)
+        }
+    )
+
+    run_items_to_create = []
+    for item in items:
+        sid = item.student_id
+        student = locked_students[sid]
+        prev = item_prev_state[sid]
+        new_status = student.status
+
+        run_items_to_create.append(
+            PromotionRunItem(
+                run=run,
+                student=student,
+                outcome=item.outcome,
+                source_enrollment=item.source_enrollment,
+                source_previous_status=prev['source_previous_status'],
+                source_previous_end_date=prev['source_previous_end_date'],
+                target_enrollment=target_enrollment_student_map.get(sid),
+                student_previous_status=prev['student_previous_status'],
+                student_new_status=new_status,
+                status_change=status_changes_map.get(sid)
+            )
+        )
+
+    PromotionRunItem.objects.bulk_create(run_items_to_create, batch_size=1000)
+
+    # Mark draft executed and link to run
+    draft.status = PromotionDraftStatus.EXECUTED
+    draft.executed_run = run
+    draft.save(update_fields=['status', 'executed_run', 'updated_at'])
+
+    # Write AuditEvent
+    record_audit_event(
+        request=request,
+        event_type='PROMOTION_EXECUTED',
+        actor=actor,
+        object_type='PromotionRun',
+        object_id=str(run.id),
+        metadata={
+            'source_year': draft.source_year.name,
+            'target_year': draft.target_year.name,
+            'promoted_count': promoted_count,
+            'repeated_count': repeated_count,
+            'graduated_count': graduated_count,
+            'withdrawn_count': withdrawn_count,
+            'draft_id': str(draft.id)
+        }
+    )
+
+    return run
+
