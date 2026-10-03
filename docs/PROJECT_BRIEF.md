@@ -84,7 +84,7 @@ This document is the persistent memory and single source of truth for the projec
 - **Database Append-Only Audit Triggers**: PostgreSQL `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent` preventing row mutation or deletion.
 - **Environment Safeguards**: Management command `seed_data` raises `CommandError` if executed when `settings.DEBUG` is `False` or production settings are active.
 - **Fail-Fast Production Settings**: `config/settings/prod.py` immediately halts server startup if `SECRET_KEY` or `ALLOWED_HOSTS` are missing or default.
-- **Network Isolation**: PostgreSQL and Redis container ports are unexposed to host networks and accessible only within the internal Docker Compose network.
+- **Network Isolation**: Published container ports are bound to loopback (127.0.0.1) only (PostgreSQL `127.0.0.1:5432:5432`, Web `127.0.0.1:8000:8000`); Redis and Celery publish no ports and remain accessible only within the internal Docker Compose network.
 - **Session Security**: Inactivity session timeout after 30 minutes with session update write throttling (max 1 write per minute); standard security headers (`X-Frame-Options`, `X-Content-Type-Options`, `CSRF`).
 
 ---

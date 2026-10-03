@@ -219,7 +219,7 @@ Plus all Django/third-party migrations (admin, auth, axes, contenttypes, session
 | **Django-level append-only** | `AuditEvent.save()` raises `PermissionError` on update; `AuditEvent.delete()` raises `PermissionError` | Same model file `apps/core/models.py` lines 54–60 |
 | **Production fail-fast** | `prod.py` raises `ImproperlyConfigured` if `SECRET_KEY` is missing/insecure or `ALLOWED_HOSTS` is empty | Test `test_production_settings_fails_without_secret_key` passes |
 | **Seed command guard** | `seed_data` refuses to run when `DEBUG=False` | Test `test_seed_data_refuses_when_debug_false` passes |
-| **Docker network isolation** | PostgreSQL: `127.0.0.1:5432:5432`; Redis: no `ports:` section at all | `docker-compose.yml` lines 15, 25; test `test_docker_exposure_no_db_redis_on_all_interfaces` passes |
+| **Docker loopback binding & network isolation** | Published ports bound to loopback (127.0.0.1) only (PostgreSQL: `127.0.0.1:5432:5432`, Web: `127.0.0.1:8000:8000`); Redis & Celery publish no ports | `docker-compose.yml` lines 15, 37; tests `test_docker_exposure_no_db_redis_on_all_interfaces`, `test_docker_exposure_validator_meta_tests` pass |
 | **Non-root container** | `appuser` UID 1000 | `Dockerfile` lines 18–19, 30 |
 | **CSRF enforcement on HTMX** | POST endpoints require CSRF | Test `test_csrf_htmx_post_endpoints_enforce_csrf` passes |
 | **IDOR protection** | Parents cannot access profiles, rosters, status changes, or CSV exports of non-linked students | Test `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` passes |

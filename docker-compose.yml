@@ -6,9 +6,9 @@ services:
     container_name: school_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-school_db}
-      POSTGRES_USER: ${POSTGRES_USER:-school_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-school_secure_password_123}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -22,7 +22,7 @@ services:
     restart: unless-stopped
     networks:
       - school_net
-    # Note: Ports are intentionally unexposed to host for security isolation
+    # Note: Ports are intentionally not published to host for security isolation
 
   web:
     build:
@@ -34,7 +34,9 @@ services:
     volumes:
       - .:/app
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
     environment:
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=${DEBUG}
@@ -47,6 +49,7 @@ services:
       - REDIS_URL=${REDIS_URL}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL}
       - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.dev}
+      - SCHOOL_NAME=${SCHOOL_NAME}
     depends_on:
       - db
       - redis
@@ -62,6 +65,8 @@ services:
     command: celery -A config worker --loglevel=info
     volumes:
       - .:/app
+    env_file:
+      - .env
     environment:
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=${DEBUG}
@@ -74,6 +79,7 @@ services:
       - REDIS_URL=${REDIS_URL}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL}
       - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.dev}
+      - SCHOOL_NAME=${SCHOOL_NAME}
     depends_on:
       - db
       - redis
