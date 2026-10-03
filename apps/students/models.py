@@ -171,12 +171,14 @@ class EnrollmentStatus:
     COMPLETED = 'COMPLETED'
     REPEATED = 'REPEATED'
     WITHDRAWN = 'WITHDRAWN'
+    CANCELLED = 'CANCELLED'
 
     CHOICES = [
         (ENROLLED, 'Enrolled'),
         (COMPLETED, 'Completed'),
         (REPEATED, 'Repeated'),
         (WITHDRAWN, 'Withdrawn'),
+        (CANCELLED, 'Cancelled'),
     ]
 
 
@@ -273,6 +275,56 @@ class StudentDocument(BaseModel):
 
 
 
+class PromotionRunStatus:
+    COMPLETED = 'COMPLETED'
+    ROLLED_BACK = 'ROLLED_BACK'
+
+    CHOICES = [
+        (COMPLETED, 'Completed'),
+        (ROLLED_BACK, 'Rolled Back'),
+    ]
+
+
+class PromotionOutcome:
+    PROMOTE = 'PROMOTE'
+    REPEAT = 'REPEAT'
+    GRADUATE = 'GRADUATE'
+    WITHDRAW = 'WITHDRAW'
+
+    CHOICES = [
+        (PROMOTE, 'Promote'),
+        (REPEAT, 'Repeat'),
+        (GRADUATE, 'Graduate'),
+        (WITHDRAW, 'Withdraw'),
+    ]
+
+
+class PromotionDraftStatus:
+    OPEN = 'OPEN'
+    EXECUTED = 'EXECUTED'
+    DISCARDED = 'DISCARDED'
+
+    CHOICES = [
+        (OPEN, 'Open'),
+        (EXECUTED, 'Executed'),
+        (DISCARDED, 'Discarded'),
+    ]
+
+
+class PromotionDraftItemFlag:
+    NONE = 'NONE'
+    OVERFLOW = 'OVERFLOW'
+    NO_SECTION_FOR_GRADE = 'NO_SECTION_FOR_GRADE'
+    INVALID = 'INVALID'
+
+    CHOICES = [
+        (NONE, 'None'),
+        (OVERFLOW, 'Overflow'),
+        (NO_SECTION_FOR_GRADE, 'No Section for Grade'),
+        (INVALID, 'Invalid'),
+    ]
+
+
 class PromotionRun(BaseModel):
     """Audit log of yearly student promotions."""
     source_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='promotion_source_runs')
@@ -280,7 +332,26 @@ class PromotionRun(BaseModel):
     executed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     executed_at = models.DateTimeField(auto_now_add=True)
     summary = models.JSONField(default=dict, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=PromotionRunStatus.CHOICES,
+        default=PromotionRunStatus.COMPLETED,
+        db_index=True
+    )
     is_rolled_back = models.BooleanField(default=False)
+    promoted_count = models.PositiveIntegerField(default=0)
+    repeated_count = models.PositiveIntegerField(default=0)
+    graduated_count = models.PositiveIntegerField(default=0)
+    withdrawn_count = models.PositiveIntegerField(default=0)
+    rolled_back_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='rolled_back_promotions'
+    )
+    rolled_back_at = models.DateTimeField(null=True, blank=True)
+    rollback_reason = models.TextField(blank=True, default='')
 
     class Meta:
         ordering = ['-executed_at']
@@ -292,5 +363,179 @@ class PromotionRun(BaseModel):
             )
         ]
 
+    def save(self, *args, **kwargs):
+        if self.status == PromotionRunStatus.ROLLED_BACK:
+            self.is_rolled_back = True
+        elif self.is_rolled_back:
+            self.status = PromotionRunStatus.ROLLED_BACK
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"Promotion {self.source_year.name} -> {self.target_year.name} ({'Rolled Back' if self.is_rolled_back else 'Active'})"
+
+
+class PromotionDraft(BaseModel):
+    """Draft plan for annual student promotion between two academic years."""
+    source_year = models.ForeignKey(
+        'academics.AcademicYear',
+        on_delete=models.PROTECT,
+        related_name='promotion_source_drafts'
+    )
+    target_year = models.ForeignKey(
+        'academics.AcademicYear',
+        on_delete=models.PROTECT,
+        related_name='promotion_target_drafts'
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='promotion_drafts'
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=PromotionDraftStatus.CHOICES,
+        default=PromotionDraftStatus.OPEN,
+        db_index=True
+    )
+    world_fingerprint = models.CharField(max_length=64, blank=True, default='')
+    executed_run = models.ForeignKey(
+        PromotionRun,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='drafts'
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            UniqueConstraint(
+                fields=['source_year', 'target_year'],
+                condition=Q(status='OPEN'),
+                name='unique_open_promotion_draft_per_pair'
+            )
+        ]
+
+    def __str__(self):
+        return f"Draft Promotion {self.source_year.name} -> {self.target_year.name} ({self.status})"
+
+
+class PromotionDraftItem(BaseModel):
+    """Proposed promotion outcome for an eligible student within a PromotionDraft."""
+    draft = models.ForeignKey(
+        PromotionDraft,
+        on_delete=models.CASCADE,
+        related_name='items'
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.PROTECT,
+        related_name='promotion_draft_items'
+    )
+    source_enrollment = models.ForeignKey(
+        Enrollment,
+        on_delete=models.PROTECT,
+        related_name='promotion_draft_items'
+    )
+    outcome = models.CharField(
+        max_length=30,
+        choices=PromotionOutcome.CHOICES,
+        default=PromotionOutcome.PROMOTE
+    )
+    target_section = models.ForeignKey(
+        'academics.Section',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='promotion_draft_items'
+    )
+    is_manual_override = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True, default='')
+    flag = models.CharField(
+        max_length=30,
+        choices=PromotionDraftItemFlag.CHOICES,
+        default=PromotionDraftItemFlag.NONE
+    )
+
+    class Meta:
+        ordering = ['student__last_name', 'student__first_name', 'student__admission_number', 'student__id']
+        constraints = [
+            UniqueConstraint(
+                fields=['draft', 'student'],
+                name='unique_draft_item_per_student'
+            )
+        ]
+        indexes = [
+            models.Index(fields=['draft', 'outcome'], name='promo_item_draft_outcome_idx'),
+            models.Index(fields=['draft', 'flag'], name='promo_item_draft_flag_idx'),
+            models.Index(fields=['draft', 'student'], name='promo_item_draft_student_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.student} ({self.outcome}) in draft {self.draft_id}"
+
+
+class PromotionRunItem(BaseModel):
+    """Individual student promotion execution record enabling exact audit and rollback."""
+    run = models.ForeignKey(
+        PromotionRun,
+        on_delete=models.PROTECT,
+        related_name='items'
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.PROTECT,
+        related_name='promotion_run_items'
+    )
+    outcome = models.CharField(
+        max_length=30,
+        choices=PromotionOutcome.CHOICES
+    )
+    source_enrollment = models.ForeignKey(
+        Enrollment,
+        on_delete=models.PROTECT,
+        related_name='promotion_run_source_items'
+    )
+    source_previous_status = models.CharField(
+        max_length=30,
+        choices=EnrollmentStatus.CHOICES
+    )
+    source_previous_end_date = models.DateField(null=True, blank=True)
+    target_enrollment = models.ForeignKey(
+        Enrollment,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='promotion_run_target_items'
+    )
+    student_previous_status = models.CharField(
+        max_length=30,
+        choices=StudentStatus.CHOICES
+    )
+    student_new_status = models.CharField(
+        max_length=30,
+        choices=StudentStatus.CHOICES
+    )
+    status_change = models.ForeignKey(
+        StudentStatusChange,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='promotion_run_items'
+    )
+
+    class Meta:
+        ordering = ['student__last_name', 'student__first_name', 'student__admission_number']
+        constraints = [
+            UniqueConstraint(
+                fields=['run', 'student'],
+                name='unique_run_item_per_student'
+            )
+        ]
+        indexes = [
+            models.Index(fields=['run', 'outcome'], name='promo_run_item_outcome_idx'),
+            models.Index(fields=['run', 'student'], name='promo_run_item_student_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.student} ({self.outcome}) in run {self.run_id}"

@@ -2,7 +2,8 @@ from django.contrib import admin
 from simple_history.admin import SimpleHistoryAdmin
 from apps.students.models import (
     Student, Guardian, StudentGuardian, Enrollment, StudentStatusChange,
-    StudentDocument, AdmissionCounter, PromotionRun, CapacityOverrideRequest
+    StudentDocument, AdmissionCounter, PromotionRun, PromotionRunItem,
+    PromotionDraft, PromotionDraftItem, CapacityOverrideRequest
 )
 
 
@@ -56,8 +57,57 @@ class CapacityOverrideRequestAdmin(admin.ModelAdmin):
     search_fields = ('student__first_name', 'student__last_name', 'requested_by__phone_number', 'reason')
 
 
+class ReadOnlyAdminMixin:
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        if request is None:
+            return {}
+        actions = super().get_actions(request)
+        if 'delete_selected' in actions:
+            del actions['delete_selected']
+        return actions
+
+
 @admin.register(PromotionRun)
-class PromotionRunAdmin(admin.ModelAdmin):
-    list_display = ('source_year', 'target_year', 'executed_by', 'executed_at', 'is_rolled_back')
-    list_filter = ('is_rolled_back', 'executed_at')
+class PromotionRunAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'source_year', 'target_year', 'executed_by', 'executed_at',
+        'status', 'is_rolled_back', 'promoted_count', 'repeated_count',
+        'graduated_count', 'withdrawn_count'
+    )
+    list_filter = ('status', 'is_rolled_back', 'executed_at')
+    search_fields = ('source_year__name', 'target_year__name', 'executed_by__phone_number')
+
+
+@admin.register(PromotionRunItem)
+class PromotionRunItemAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'run', 'student', 'outcome', 'source_previous_status',
+        'student_previous_status', 'student_new_status'
+    )
+    list_filter = ('outcome', 'student_new_status')
+    search_fields = ('student__admission_number', 'student__first_name', 'student__last_name')
+
+
+@admin.register(PromotionDraft)
+class PromotionDraftAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('source_year', 'target_year', 'created_by', 'status', 'created_at')
+    list_filter = ('status', 'source_year', 'target_year')
+    search_fields = ('source_year__name', 'target_year__name', 'created_by__phone_number')
+
+
+@admin.register(PromotionDraftItem)
+class PromotionDraftItemAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('draft', 'student', 'outcome', 'target_section', 'is_manual_override', 'flag')
+    list_filter = ('outcome', 'flag', 'is_manual_override')
+    search_fields = ('student__admission_number', 'student__first_name', 'student__last_name')
+
 

@@ -208,7 +208,14 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         guardian_fields = get_guardian_field_allowlist(user)
 
         student_guardians = StudentGuardian.objects.filter(student=student).select_related('guardian')
-        enrollments = student.enrollments.all().select_related('academic_year', 'section__grade_level')
+        
+        can_see_cancelled = user_has_any_role(user, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR])
+        show_cancelled = can_see_cancelled and (self.request.GET.get('show_cancelled') == '1')
+        enrollments_qs = student.enrollments.all().select_related('academic_year', 'section__grade_level')
+        if not show_cancelled:
+            enrollments_qs = enrollments_qs.exclude(status=EnrollmentStatus.CANCELLED)
+        enrollments = enrollments_qs
+
         change_history = get_student_change_history(student, user)
 
         can_docs = can_view_documents(user, student)
@@ -220,6 +227,8 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         context['student'] = student
         context['student_guardians'] = student_guardians
         context['enrollments'] = enrollments
+        context['show_cancelled'] = show_cancelled
+        context['can_see_cancelled'] = can_see_cancelled
         context['change_history'] = change_history
         context['can_view_change_history'] = len(change_history) > 0
         context['can_view_sensitive_student'] = ('medical_alerts' in student_fields)
