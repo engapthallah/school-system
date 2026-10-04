@@ -1,0 +1,591 @@
+import secrets
+import string
+from datetime import date
+from django.db import transaction
+from django.core.exceptions import ValidationError, PermissionDenied
+from django.conf import settings
+
+from apps.core.services import record_audit_event
+from apps.accounts.models import User, Role
+from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.accounts.services import create_user_account, deactivate_user
+from apps.accounts.utils import normalize_phone_number
+from apps.academics.models import Shift, Subject
+from apps.students.services import validate_and_process_upload
+from apps.staff.models import (
+    Position, PositionCategory, StaffCounter, StaffMember, StaffStatus,
+    SeparationReason, StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment
+)
+
+
+class DuplicateStaffError(ValidationError):
+    """Raised when duplicate staff records are detected and not acknowledged."""
+    def __init__(self, duplicates):
+        self.duplicates = duplicates
+        messages = [d['reason'] for d in duplicates]
+        super().__init__({'duplicate_warning': messages})
+
+
+def generate_temporary_password(length=12):
+    """Generates a secure temporary password meeting complexity requirements."""
+    specials = "!@#$%^&*()-_=+"
+    alphabet = string.ascii_letters + string.digits + specials
+    while True:
+        pwd = ''.join(secrets.choice(alphabet) for _ in range(length))
+        if (any(c.islower() for c in pwd)
+            and any(c.isupper() for c in pwd)
+            and any(c.isdigit() for c in pwd)
+            and any(c in specials for c in pwd)):
+            return pwd
+
+
+def find_duplicate_staff(first_name, last_name, date_of_birth=None, phone_number=None, exclude_id=None):
+    """
+    Duplicate detection for staff creation/updating:
+    - Same first + last name and date of birth
+    - Same phone number on another non-LEFT staff member
+    """
+    duplicates = []
+    qs = StaffMember.objects.filter(is_archived=False).exclude(status=StaffStatus.LEFT)
+    if exclude_id:
+        qs = qs.exclude(id=exclude_id)
+
+    # Check 1: Same phone number
+    if phone_number:
+        try:
+            norm_phone = normalize_phone_number(phone_number)
+            phone_matches = qs.filter(phone_number=norm_phone)
+            for s in phone_matches:
+                duplicates.append({
+                    'staff': s,
+                    'reason': f"Matching phone number ({norm_phone}) with active staff {s.full_name} ({s.staff_number})"
+                })
+        except ValidationError:
+            pass
+
+    # Check 2: Same first + last name and date of birth
+    if first_name and last_name and date_of_birth:
+        name_dob_matches = qs.filter(
+            first_name__iexact=first_name.strip(),
+            last_name__iexact=last_name.strip(),
+            date_of_birth=date_of_birth
+        )
+        for s in name_dob_matches:
+            if not any(d['staff'].id == s.id for d in duplicates):
+                duplicates.append({
+                    'staff': s,
+                    'reason': f"Matching name ({s.full_name}) and date of birth ({date_of_birth}) with staff {s.staff_number}"
+                })
+
+    return duplicates
+
+
+@transaction.atomic
+def create_staff_member(data, actor, acknowledged_duplicates=False, create_login=False, roles=None, request=None):
+    """
+    Creates a new staff member profile with field validation, atomic staff number generation,
+    duplicate check, and audit event recording.
+    """
+    first_name = data.get('first_name', '').strip()
+    last_name = data.get('last_name', '').strip()
+    middle_name = data.get('middle_name', '').strip()
+    preferred_name = data.get('preferred_name', '').strip()
+    gender = data.get('gender')
+    date_of_birth = data.get('date_of_birth')
+    raw_phone = data.get('phone_number')
+    position_id = data.get('position_id') or getattr(data.get('position'), 'id', None)
+    hire_date = data.get('hire_date') or date.today()
+
+    if not first_name or not last_name:
+        raise ValidationError("First name and last name are required.")
+    if not gender:
+        raise ValidationError("Gender is required.")
+    if not raw_phone:
+        raise ValidationError("Phone number is required.")
+
+    # Phone normalization
+    normalized_phone = normalize_phone_number(raw_phone)
+
+    # Position validation
+    try:
+        position = Position.objects.get(id=position_id, is_active=True)
+    except (Position.DoesNotExist, ValueError):
+        raise ValidationError({'position': "A valid active position must be selected."})
+
+    # Duplicate detection before saving
+    duplicates = find_duplicate_staff(
+        first_name=first_name,
+        last_name=last_name,
+        date_of_birth=date_of_birth,
+        phone_number=normalized_phone
+    )
+    if duplicates and not acknowledged_duplicates:
+        raise DuplicateStaffError(duplicates)
+
+    # Validate shifts
+    shift_ids = data.get('shift_ids', [])
+    shifts = []
+    if shift_ids:
+        shifts = list(Shift.objects.filter(id__in=shift_ids, is_active=True))
+        if len(shifts) != len(shift_ids):
+            raise ValidationError({'shifts': "One or more selected shifts are invalid or inactive."})
+
+    # Validate specialisations
+    specialisation_ids = data.get('specialisation_ids', [])
+    specialisations = []
+    if specialisation_ids:
+        specialisations = list(Subject.objects.filter(id__in=specialisation_ids, is_active=True))
+
+    # Generate staff number
+    hire_year = hire_date.year if isinstance(hire_date, (date,)) else date.today().year
+    staff_number = StaffCounter.next_staff_number(year=hire_year)
+
+    staff = StaffMember.objects.create(
+        staff_number=staff_number,
+        first_name=first_name,
+        middle_name=middle_name,
+        last_name=last_name,
+        preferred_name=preferred_name,
+        gender=gender,
+        date_of_birth=date_of_birth,
+        national_id_number=data.get('national_id_number', '').strip(),
+        phone_number=normalized_phone,
+        alternate_phone=data.get('alternate_phone', '').strip(),
+        email=data.get('email', '').strip(),
+        home_address=data.get('home_address', '').strip(),
+        emergency_contact_name=data.get('emergency_contact_name', '').strip(),
+        emergency_contact_phone=data.get('emergency_contact_phone', '').strip(),
+        emergency_contact_relationship=data.get('emergency_contact_relationship', '').strip(),
+        internal_notes=data.get('internal_notes', '').strip(),
+        qualification=data.get('qualification', '').strip(),
+        position=position,
+        employment_type=data.get('employment_type', 'FULL_TIME'),
+        hire_date=hire_date,
+        status=StaffStatus.ACTIVE,
+    )
+
+    if shifts:
+        staff.shifts.set(shifts)
+    if specialisations:
+        staff.specialisations.set(specialisations)
+
+    # Audit duplicate acknowledgement if applicable
+    if duplicates and acknowledged_duplicates:
+        record_audit_event(
+            request=request,
+            event_type='STAFF_DUPLICATE_ACKNOWLEDGED',
+            actor=actor,
+            object_type='StaffMember',
+            object_id=staff.id,
+            metadata={
+                'staff_number': staff.staff_number,
+                'duplicate_reasons': [d['reason'] for d in duplicates]
+            }
+        )
+
+    # Audit staff creation
+    record_audit_event(
+        request=request,
+        event_type='STAFF_CREATED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'full_name': staff.full_name,
+            'position': position.title,
+            'category': position.category,
+        }
+    )
+
+    # Optional login creation
+    temp_password = None
+    if create_login:
+        login_roles = roles or ([position.default_role_code] if position.default_role_code else [])
+        user, temp_password = create_login_for_staff(staff=staff, roles=login_roles, actor=actor, request=request)
+
+    return staff, temp_password
+
+
+@transaction.atomic
+def update_staff_member(staff, data, actor, request=None):
+    """
+    Updates staff details with field permission checking, change auditing, and M2M updates.
+    """
+    changes = {}
+
+    # Track position change
+    new_position_id = data.get('position_id')
+    if new_position_id and str(staff.position_id) != str(new_position_id):
+        old_pos = staff.position.title
+        new_pos = Position.objects.get(id=new_position_id, is_active=True)
+        staff.position = new_pos
+        changes['position'] = {'old': old_pos, 'new': new_pos.title}
+
+    # Track hire_date change
+    new_hire_date = data.get('hire_date')
+    if new_hire_date and str(staff.hire_date) != str(new_hire_date):
+        changes['hire_date'] = {'old': str(staff.hire_date), 'new': str(new_hire_date)}
+        staff.hire_date = new_hire_date
+
+    # Basic fields
+    for field in ['first_name', 'middle_name', 'last_name', 'preferred_name', 'gender',
+                  'date_of_birth', 'alternate_phone', 'email', 'home_address',
+                  'qualification', 'employment_type']:
+        if field in data:
+            val = data[field]
+            if getattr(staff, field) != val:
+                setattr(staff, field, val)
+
+    # Phone normalization
+    if 'phone_number' in data and data['phone_number']:
+        norm_phone = normalize_phone_number(data['phone_number'])
+        if staff.phone_number != norm_phone:
+            changes['phone_number'] = {'old': staff.phone_number, 'new': norm_phone}
+            staff.phone_number = norm_phone
+
+    # Sensitive fields permission handling (section 7)
+    actor_roles = getattr(actor, '_cached_role_codes', None)
+    if actor_roles is None and hasattr(actor, 'roles'):
+        actor_roles = set(actor.roles.values_list('code', flat=True))
+    elif actor_roles is None:
+        actor_roles = set()
+
+    is_admin = actor.is_superuser or RoleCode.ADMIN in actor_roles
+    is_head_teacher = RoleCode.HEAD_TEACHER in actor_roles
+
+    # Admin only can edit national_id_number
+    if is_admin and 'national_id_number' in data:
+        staff.national_id_number = data['national_id_number'].strip()
+
+    # Admin and Head Teacher can edit emergency contacts and internal notes
+    if (is_admin or is_head_teacher):
+        for f in ['emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relationship', 'internal_notes']:
+            if f in data:
+                setattr(staff, f, data[f])
+
+    staff.save()
+
+    # Track shift changes
+    if 'shift_ids' in data:
+        new_shifts = list(Shift.objects.filter(id__in=data['shift_ids'], is_active=True))
+        old_shift_names = list(staff.shifts.values_list('name', flat=True))
+        new_shift_names = [s.name for s in new_shifts]
+        if set(old_shift_names) != set(new_shift_names):
+            changes['shifts'] = {'old': old_shift_names, 'new': new_shift_names}
+            staff.shifts.set(new_shifts)
+
+    if 'specialisation_ids' in data:
+        new_specs = list(Subject.objects.filter(id__in=data['specialisation_ids'], is_active=True))
+        staff.specialisations.set(new_specs)
+
+    # Record AuditEvent
+    record_audit_event(
+        request=request,
+        event_type='STAFF_UPDATED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'changes': changes
+        }
+    )
+    return staff
+
+
+ALLOWED_STATUS_TRANSITIONS = {
+    StaffStatus.ACTIVE: [StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED, StaffStatus.LEFT],
+    StaffStatus.ON_LEAVE: [StaffStatus.ACTIVE, StaffStatus.SUSPENDED, StaffStatus.LEFT],
+    StaffStatus.SUSPENDED: [StaffStatus.ACTIVE, StaffStatus.ON_LEAVE, StaffStatus.LEFT],
+    StaffStatus.LEFT: [],  # Only through rehire_staff
+}
+
+
+@transaction.atomic
+def update_staff_status(staff, new_status, reason, actor, separation_reason=None, request=None):
+    """
+    Updates staff status enforcing transition rules, ending active assignments on LEFT,
+    deactivating linked login, and recording StaffStatusChange and AuditEvent.
+    """
+    if not reason or not reason.strip():
+        raise ValidationError({'reason': "A reason must be provided for status changes."})
+
+    old_status = staff.status
+    if new_status == old_status:
+        return staff
+
+    allowed = ALLOWED_STATUS_TRANSITIONS.get(old_status, [])
+    if new_status not in allowed:
+        if old_status == StaffStatus.LEFT:
+            raise ValidationError("Staff who have LEFT can only be reactivated through the Admin Rehire procedure.")
+        raise ValidationError(f"Invalid status transition from {old_status} to {new_status}.")
+
+    if new_status == StaffStatus.LEFT:
+        if not separation_reason or separation_reason not in SeparationReason.values:
+            raise ValidationError({'separation_reason': "A valid separation reason is required when marking staff as LEFT."})
+        staff.separation_reason = separation_reason
+        staff.end_date = date.today()
+
+        # In the SAME transaction: end every active ClassTeacherAssignment and SubjectTeacherAssignment
+        today = date.today()
+        staff.class_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=today)
+        staff.subject_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=today)
+
+        # Deactivate linked user login if present
+        if staff.user:
+            deactivate_user(
+                user=staff.user,
+                actor=actor,
+                reason=f"Staff separated ({separation_reason}): {reason}",
+                request=request
+            )
+
+    staff.status = new_status
+    staff.save()
+
+    # Immutable status change log
+    StaffStatusChange.objects.create(
+        staff=staff,
+        old_status=old_status,
+        new_status=new_status,
+        reason=reason,
+        actor=actor
+    )
+
+    # AuditEvent
+    record_audit_event(
+        request=request,
+        event_type='STAFF_STATUS_CHANGED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'old_status': old_status,
+            'new_status': new_status,
+            'reason': reason,
+            'separation_reason': separation_reason,
+            'staff_number': staff.staff_number
+        }
+    )
+    return staff
+
+
+@transaction.atomic
+def create_login_for_staff(staff, roles, actor, confirmed_user_id=None, request=None):
+    """
+    Admin-only service to create or safely link a login User account for a staff member.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN]):
+        raise PermissionDenied("Only Administrator can create staff login accounts.")
+
+    if staff.user_id is not None:
+        raise ValidationError("This staff member already has a login account.")
+
+    # Identifier is staff phone number
+    phone = staff.phone_number
+    existing_user = User.objects.filter(phone_number=phone).first()
+
+    if existing_user:
+        if not confirmed_user_id or str(existing_user.id) != str(confirmed_user_id):
+            # Prompt for confirmation with existing account details
+            return {
+                'conflict': True,
+                'existing_user_id': str(existing_user.id),
+                'name': existing_user.get_full_name,
+                'roles': list(existing_user.roles.values_list('code', flat=True)),
+            }, None
+
+        # Confirmed link
+        staff.user = existing_user
+        staff.save(update_fields=['user'])
+
+        # If roles provided, grant roles
+        if roles:
+            role_objs = Role.objects.filter(code__in=roles)
+            existing_user.roles.add(*role_objs)
+            if hasattr(existing_user, '_cached_role_codes'):
+                delattr(existing_user, '_cached_role_codes')
+
+        record_audit_event(
+            request=request,
+            event_type='STAFF_LOGIN_LINKED',
+            actor=actor,
+            object_type='StaffMember',
+            object_id=staff.id,
+            metadata={
+                'user_id': str(existing_user.id),
+                'phone_number': phone,
+                'roles': roles or []
+            }
+        )
+        return existing_user, None
+
+    # No user exists -> create one with temporary password
+    temp_password = generate_temporary_password(12)
+    user = create_user_account(
+        phone_number=phone,
+        password=temp_password,
+        first_name=staff.first_name,
+        last_name=staff.last_name,
+        email=staff.email or None,
+        role_codes=roles,
+        must_change_password=True,
+        is_staff=True
+    )
+
+    staff.user = user
+    staff.save(update_fields=['user'])
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_LOGIN_CREATED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'user_id': str(user.id),
+            'phone_number': phone,
+            'roles': roles or []
+        }
+    )
+    return user, temp_password
+
+
+@transaction.atomic
+def change_staff_roles(staff, roles, actor, request=None):
+    """
+    Admin-only service to update roles for a staff member's linked user account.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN]):
+        raise PermissionDenied("Only Administrator can change staff roles.")
+
+    if not staff.user:
+        raise ValidationError("Staff member has no linked login account.")
+
+    old_roles = list(staff.user.roles.values_list('code', flat=True))
+    role_objs = Role.objects.filter(code__in=roles)
+    staff.user.roles.set(role_objs)
+
+    # Invalidate cached role codes
+    if hasattr(staff.user, '_cached_role_codes'):
+        delattr(staff.user, '_cached_role_codes')
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_ROLES_CHANGED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'user_id': str(staff.user.id),
+            'old_roles': old_roles,
+            'new_roles': roles
+        }
+    )
+    return staff.user
+
+
+@transaction.atomic
+def rehire_staff(staff, hire_date, reason, actor, request=None):
+    """
+    Admin-only service to rehire a staff member who previously LEFT.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN]):
+        raise PermissionDenied("Only Administrator can rehire staff members.")
+
+    if staff.status != StaffStatus.LEFT:
+        raise ValidationError("Only staff members with status LEFT can be rehired.")
+
+    if not reason or not reason.strip():
+        raise ValidationError({'reason': "A reason must be provided for rehiring staff."})
+
+    old_status = staff.status
+    staff.status = StaffStatus.ACTIVE
+    staff.hire_date = hire_date or date.today()
+    staff.end_date = None
+    staff.separation_reason = None
+    staff.save()
+
+    StaffStatusChange.objects.create(
+        staff=staff,
+        old_status=old_status,
+        new_status=StaffStatus.ACTIVE,
+        reason=f"Rehire: {reason}",
+        actor=actor
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_REHIRED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'hire_date': str(staff.hire_date),
+            'reason': reason
+        }
+    )
+    return staff
+
+
+@transaction.atomic
+def archive_staff_member(staff, actor, reason, request=None):
+    """
+    Admin-only soft delete for staff created by mistake who have NEVER had any assignments or login.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN]):
+        raise PermissionDenied("Only Administrator can archive staff members.")
+
+    if staff.user_id is not None:
+        raise ValidationError("Cannot archive a staff member who has a login account.")
+
+    if staff.class_teacher_assignments.exists() or staff.subject_teacher_assignments.exists():
+        raise ValidationError("Cannot archive a staff member who has assignment records.")
+
+    if not reason or not reason.strip():
+        raise ValidationError({'reason': "A reason must be provided to archive a staff member."})
+
+    staff.is_archived = True
+    staff.save(update_fields=['is_archived'])
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_ARCHIVED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'reason': reason
+        }
+    )
+    return staff
+
+
+@transaction.atomic
+def upload_staff_photo(staff, uploaded_file, actor, request=None):
+    """
+    Uploads and processes a photo for a staff member using the secured validation pipeline.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
+        raise PermissionDenied("Only Admin and Head Teacher can upload staff photos.")
+
+    res = validate_and_process_upload(uploaded_file, category='PHOTO')
+
+    staff.photo = res['file_path']
+    staff.save(update_fields=['photo'])
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_PHOTO_UPLOADED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'file_path': res['file_path']
+        }
+    )
+    return staff
