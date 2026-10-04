@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     'apps.academics.apps.AcademicsConfig',
     'apps.students.apps.StudentsConfig',
     'apps.staff.apps.StaffConfig',
+    'apps.timetable.apps.TimetableConfig',
 ]
 
 # Phase 1 / Phase 2 Configuration Defaults
