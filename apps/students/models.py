@@ -93,6 +93,10 @@ class Student(BaseModel):
             return CallableString(f"{self.first_name} {self.middle_name} {self.last_name}")
         return CallableString(f"{self.first_name} {self.last_name}")
 
+    @property
+    def has_medical_alert(self):
+        return bool(self.medical_alerts and self.medical_alerts.strip())
+
 
 
 class StudentStatusChange(BaseModel):

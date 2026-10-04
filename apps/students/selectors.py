@@ -26,8 +26,23 @@ def students_visible_to(user):
         # Verified relation path for Parent scope: student_guardians -> guardian -> user
         q_list.append(Q(is_archived=False, student_guardians__guardian__user=user))
 
-    # Note: TEACHER role receives 0 students in Phase 1 (Class assignment scoping arrives in Phase 2)
-    
+    if RoleCode.TEACHER in user_roles:
+        from apps.academics.models import AcademicYear
+        from apps.staff.selectors import get_assigned_section_ids_for_teacher
+        from apps.students.models import EnrollmentStatus
+        current_year = AcademicYear.objects.filter(is_current=True).first()
+        if current_year:
+            teacher_sec_ids = get_assigned_section_ids_for_teacher(user, academic_year=current_year)
+            if teacher_sec_ids:
+                q_list.append(
+                    Q(
+                        is_archived=False,
+                        enrollments__academic_year=current_year,
+                        enrollments__section_id__in=teacher_sec_ids,
+                        enrollments__status=EnrollmentStatus.ENROLLED
+                    )
+                )
+
     if not q_list:
         return Student.objects.none()
 
@@ -65,7 +80,8 @@ def get_student_field_allowlist(user):
     base_fields = [
         'id', 'admission_number', 'first_name', 'middle_name', 'last_name',
         'preferred_name', 'date_of_birth', 'gender', 'photo', 'home_address',
-        'previous_school', 'admission_date', 'status', 'is_archived', 'created_at', 'updated_at'
+        'previous_school', 'admission_date', 'status', 'is_archived', 'created_at', 'updated_at',
+        'has_medical_alert'
     ]
 
     sensitive_fields = ['medical_alerts', 'notes']
@@ -83,7 +99,8 @@ def get_guardian_field_allowlist(user):
 
     base_fields = [
         'id', 'full_name', 'phone_number', 'alternate_phone', 'email',
-        'occupation', 'address', 'user', 'created_at', 'updated_at'
+        'occupation', 'address', 'relationship', 'is_primary_contact',
+        'is_emergency_contact', 'user', 'created_at', 'updated_at'
     ]
 
     sensitive_fields = ['national_id_number']

@@ -4,11 +4,12 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse, FileResponse, Http404, HttpResponseForbidden
 from django.views import View
 from django.views.generic import TemplateView
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.utils import timezone
 
 from apps.accounts.mixins import RoleRequiredMixin
-from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.accounts.permissions import RoleCode, user_has_any_role, get_user_role_codes
 from apps.accounts.services import record_auth_event
 from apps.accounts.models import AuthEvent
 from apps.academics.models import Section, AcademicYear, GradeLevel
@@ -172,10 +173,36 @@ class SectionRosterView(LoginRequiredMixin, TemplateView):
     """Section roster view displaying enrolled students and capacity usage (lives in students app)."""
     template_name = 'students/section_roster.html'
 
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+
+        section_id = kwargs.get('pk')
+        section = get_object_or_404(Section, id=section_id)
+        user = request.user
+        user_roles = get_user_role_codes(user)
+
+        is_admin_or_staff = user.is_superuser or any(
+            r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR, RoleCode.PARENT]
+        )
+        if not is_admin_or_staff and RoleCode.TEACHER in user_roles:
+            from apps.staff.selectors import get_assigned_section_ids_for_teacher
+            allowed_sec_ids = get_assigned_section_ids_for_teacher(user, academic_year=section.academic_year)
+            if section.id not in allowed_sec_ids:
+                record_auth_event(
+                    request,
+                    AuthEvent.EVENT_PERMISSION_DENIED,
+                    user=user,
+                    details={'action': 'section_roster_denied', 'section_id': str(section_id)}
+                )
+                raise PermissionDenied("You are not assigned to this section.")
+
+        self.section = section
+        return super().dispatch(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        section_id = self.kwargs.get('pk')
-        section = get_object_or_404(Section, id=section_id)
+        section = self.section
         user = self.request.user
 
         visible_students = students_visible_to(user)
@@ -197,6 +224,24 @@ class SectionRosterView(LoginRequiredMixin, TemplateView):
 
 class StudentProfileView(LoginRequiredMixin, TemplateView):
     template_name = 'students/profile.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+
+        student_id = kwargs.get('pk')
+        user = request.user
+        visible = students_visible_to(user).filter(id=student_id).exists()
+        if not visible:
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=user,
+                details={'action': 'student_profile_denied', 'student_id': str(student_id)}
+            )
+            raise Http404("Student not found.")
+
+        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
