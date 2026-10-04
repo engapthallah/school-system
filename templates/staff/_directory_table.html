@@ -1,0 +1,129 @@
+<div class="bg-white dark:bg-slate-800 shadow rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+
+  <!-- Desktop Table -->
+  <div class="hidden md:block overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead class="bg-slate-50 dark:bg-slate-700/50 text-xs uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+        <tr>
+          <th class="py-3 px-4">Staff Member</th>
+          <th class="py-3 px-4">Staff ID</th>
+          <th class="py-3 px-4">Position / Category</th>
+          <th class="py-3 px-4">Shifts</th>
+          <th class="py-3 px-4">Phone</th>
+          <th class="py-3 px-4">Status</th>
+          <th class="py-3 px-4 text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+        {% for staff in staff_list %}
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+          <td class="py-3 px-4 flex items-center space-x-3">
+            <div class="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 text-xs overflow-hidden">
+              {% if staff.photo %}
+              <img src="{% url 'staff:serve_photo' pk=staff.id %}" class="w-full h-full object-cover" alt="{{ staff.full_name }}">
+              {% else %}
+              <span>{{ staff.first_name|first }}{{ staff.last_name|first }}</span>
+              {% endif %}
+            </div>
+            <div>
+              <a href="{% url 'staff:profile' pk=staff.id %}" class="font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400">
+                {{ staff.full_name }}
+              </a>
+              {% if staff.user %}
+              <span class="block text-[10px] text-indigo-500 font-medium">Login Enabled</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-400">
+            {{ staff.staff_number }}
+          </td>
+          <td class="py-3 px-4">
+            <span class="font-medium text-slate-800 dark:text-slate-200">{{ staff.position.title }}</span>
+            <span class="block text-xs text-slate-400">{{ staff.position.get_category_display }}</span>
+          </td>
+          <td class="py-3 px-4">
+            <div class="flex flex-wrap gap-1">
+              {% for shift in staff.shifts.all %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                {{ shift.name }}
+              </span>
+              {% empty %}
+              <span class="text-xs text-slate-400">None</span>
+              {% endfor %}
+            </div>
+          </td>
+          <td class="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-400">
+            {{ staff.phone_number }}
+          </td>
+          <td class="py-3 px-4">
+            {% if staff.status == 'ACTIVE' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">Active</span>
+            {% elif staff.status == 'ON_LEAVE' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">On Leave</span>
+            {% elif staff.status == 'SUSPENDED' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Suspended</span>
+            {% else %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Left</span>
+            {% endif %}
+          </td>
+          <td class="py-3 px-4 text-right">
+            <a href="{% url 'staff:profile' pk=staff.id %}" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium">View</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="7" class="py-8 text-center text-slate-500 dark:text-slate-400">
+            No staff records found matching your filters.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Mobile Cards -->
+  <div class="md:hidden divide-y divide-slate-100 dark:divide-slate-700">
+    {% for staff in staff_list %}
+    <div class="p-4 space-y-2">
+      <div class="flex items-center justify-between">
+        <a href="{% url 'staff:profile' pk=staff.id %}" class="font-bold text-slate-900 dark:text-white">
+          {{ staff.full_name }}
+        </a>
+        {% if staff.status == 'ACTIVE' %}
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">Active</span>
+        {% elif staff.status == 'ON_LEAVE' %}
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">On Leave</span>
+        {% elif staff.status == 'SUSPENDED' %}
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Suspended</span>
+        {% else %}
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Left</span>
+        {% endif %}
+      </div>
+      <p class="text-xs text-slate-500 font-mono">{{ staff.staff_number }} • {{ staff.position.title }}</p>
+      <p class="text-xs text-slate-400 font-mono">{{ staff.phone_number }}</p>
+    </div>
+    {% empty %}
+    <div class="p-8 text-center text-slate-500">
+      No staff records found.
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Pagination -->
+  {% if page_obj.has_other_pages %}
+  <div class="p-4 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center text-xs text-slate-500">
+    <div>
+      Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+    </div>
+    <div class="space-x-1">
+      {% if page_obj.has_previous %}
+      <a hx-get="{% url 'staff:directory' %}?page={{ page_obj.previous_page_number }}&q={{ search_query }}&category={{ selected_category }}&status={{ selected_status }}" hx-target="#staff-table-container" class="btn-secondary py-1 px-2.5">Previous</a>
+      {% endif %}
+      {% if page_obj.has_next %}
+      <a hx-get="{% url 'staff:directory' %}?page={{ page_obj.next_page_number }}&q={{ search_query }}&category={{ selected_category }}&status={{ selected_status }}" hx-target="#staff-table-container" class="btn-secondary py-1 px-2.5">Next</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+</div>

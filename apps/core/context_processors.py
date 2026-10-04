@@ -60,6 +60,36 @@ def site_context(request):
             'icon': 'promotion',
         })
 
+    # 6. Staff & Assignments (Admin and Head Teacher)
+    if user_has_permission(user, 'staff.view'):
+        nav_items.append({
+            'title': 'Staff',
+            'url_name': 'staff:directory',
+            'icon': 'staff',
+        })
+    if user_has_permission(user, 'assignments.view'):
+        nav_items.append({
+            'title': 'Assignments',
+            'url_name': 'staff:assignments',
+            'icon': 'assignments',
+        })
+
+    # 7. Teacher My classes & My profile (Teachers who have a linked staff record)
+    if RoleCode.TEACHER in user_roles and not (user.is_superuser or RoleCode.ADMIN in user_roles or RoleCode.HEAD_TEACHER in user_roles):
+        from apps.staff.selectors import get_staff_member_by_user
+        teacher_staff = get_staff_member_by_user(user)
+        if teacher_staff:
+            nav_items.append({
+                'title': 'My classes',
+                'url_name': 'staff:my_classes',
+                'icon': 'classes',
+            })
+            nav_items.append({
+                'title': 'My profile',
+                'url_name': 'staff:my_profile',
+                'icon': 'profile',
+            })
+
     return {
         'SCHOOL_NAME': school_name,
         'sidebar_nav_items': nav_items,

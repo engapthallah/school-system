@@ -1,0 +1,389 @@
+{% extends "base.html" %}
+
+{% block title %}Teacher Assignments - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6" x-data="{
+  assignModalOpen: false,
+  assignMode: 'class', // 'class' or 'subject'
+  selectedSectionId: '',
+  selectedSectionName: '',
+  selectedSubjectId: '',
+  selectedSubjectName: '',
+  endModalOpen: false,
+  endAssignmentId: '',
+  endAssignmentType: '',
+  copyModalOpen: false
+}">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+      <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+      <span>/</span>
+      <a href="{% url 'staff:directory' %}" class="hover:underline text-slate-600 dark:text-slate-300">Staff</a>
+      <span>/</span>
+      <span class="text-indigo-600 dark:text-indigo-400">Teacher Assignments</span>
+  </nav>
+
+  <!-- Header Bar -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Teacher Assignments</h1>
+      <p class="text-xs text-slate-500">Manage class teachers and subject assignments across sections and shifts</p>
+    </div>
+
+    <div class="flex items-center space-x-3">
+      <!-- Academic Year Selector -->
+      <form method="get" class="flex items-center space-x-2">
+        <label class="text-xs text-slate-500 font-semibold uppercase">Year:</label>
+        <select name="year" onchange="this.form.submit()" class="input-field text-xs py-1.5 px-3">
+          {% for y in academic_years %}
+          <option value="{{ y.id }}" {% if selected_year.id == y.id %}selected{% endif %}>{{ y.name }}{% if y.is_current %} (Current){% endif %}</option>
+          {% endfor %}
+        </select>
+      </form>
+
+      {% if can_manage_assignments %}
+      <button @click="copyModalOpen = true" class="btn-secondary text-xs py-2 px-3">
+        Copy From Previous Year
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Missing Assignments Warning Panels -->
+  {% if missing_class_teachers or missing_subject_teachers %}
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    {% if missing_class_teachers %}
+    <div class="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
+      <div class="flex items-center space-x-2 text-amber-800 dark:text-amber-300 font-bold text-xs">
+        <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+        <span>{{ missing_class_teachers|length }} Section(s) Without Class Teacher</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+        {% for sec in missing_class_teachers %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-white dark:bg-slate-800 border border-amber-200 text-amber-900 dark:text-amber-200">
+          {{ sec }} ({{ sec.shift.name }})
+        </span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if missing_subject_teachers %}
+    <div class="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl space-y-2">
+      <div class="flex items-center space-x-2 text-rose-800 dark:text-rose-300 font-bold text-xs">
+        <svg class="w-4 h-4 text-rose-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+        <span>{{ missing_subject_teachers|length }} Subject Pair(s) Without Teacher</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+        {% for pair in missing_subject_teachers %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-white dark:bg-slate-800 border border-rose-200 text-rose-900 dark:text-rose-200">
+          {{ pair.section.name }} • {{ pair.subject.name }}
+        </span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <!-- Grid of Sections -->
+  <div class="space-y-4">
+    <h2 class="text-base font-bold text-slate-900 dark:text-white">Sections & Assignments Overview</h2>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for item in section_cards %}
+      <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
+        
+        <!-- Section Header -->
+        <div class="flex items-start justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
+          <div>
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">
+              {{ item.section.grade_level.name }} - Section {{ item.section.name }}
+            </h3>
+            <span class="inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+              Shift: {{ item.section.shift.name }}
+            </span>
+          </div>
+
+          {% if can_manage_assignments and item.class_teacher_assignment %}
+          <form method="post" action="{% url 'staff:assign_all_subjects' %}">
+            {% csrf_token %}
+            <input type="hidden" name="section_id" value="{{ item.section.id }}">
+            <button type="submit" onclick="return confirm('Assign {{ item.class_teacher_assignment.staff.full_name }} to teach all unassigned subjects of this section?')" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+              Class Teacher Teaches All Subjects
+            </button>
+          </form>
+          {% endif %}
+        </div>
+
+        <!-- Class Teacher Row -->
+        <div class="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl flex items-center justify-between">
+          <div>
+            <span class="block text-[10px] font-bold uppercase text-slate-400">Class Teacher</span>
+            {% if item.class_teacher_assignment %}
+              <div class="flex items-center space-x-2 mt-0.5">
+                <span class="text-xs font-bold text-slate-900 dark:text-white">{{ item.class_teacher_assignment.staff.full_name }}</span>
+                {% if item.class_teacher_assignment.staff.status != 'ACTIVE' %}
+                <span class="px-1.5 py-0.2 rounded text-[9px] bg-rose-100 text-rose-800 font-bold">Unavailable</span>
+                {% endif %}
+              </div>
+            {% else %}
+              <span class="text-xs text-rose-500 font-semibold italic">Unassigned</span>
+            {% endif %}
+          </div>
+
+          {% if can_manage_assignments %}
+          <div class="flex items-center space-x-1">
+            <button type="button"
+                    @click="
+                      assignMode = 'class';
+                      selectedSectionId = '{{ item.section.id }}';
+                      selectedSectionName = '{{ item.section }}';
+                      assignModalOpen = true;
+                    "
+                    class="btn-secondary text-[11px] py-1 px-2.5">
+              {% if item.class_teacher_assignment %}Replace{% else %}Assign{% endif %}
+            </button>
+            {% if item.class_teacher_assignment %}
+            <button type="button"
+                    @click="
+                      endAssignmentId = '{{ item.class_teacher_assignment.id }}';
+                      endAssignmentType = 'class';
+                      endModalOpen = true;
+                    "
+                    class="btn-secondary text-[11px] py-1 px-2 text-rose-600 hover:bg-rose-50">
+              End
+            </button>
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Subject Teachers List -->
+        <div class="space-y-2">
+          <span class="block text-[10px] font-bold uppercase text-slate-400">Subject Teachers</span>
+          <div class="divide-y divide-slate-100 dark:divide-slate-700 text-xs">
+            {% for sinfo in item.subjects_info %}
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-medium text-slate-700 dark:text-slate-300 w-1/3">{{ sinfo.subject.name }}</span>
+              <div class="w-1/2">
+                {% if sinfo.assignment %}
+                  <span class="text-slate-900 dark:text-white font-semibold">{{ sinfo.assignment.staff.full_name }}</span>
+                  {% if sinfo.assignment.staff.status != 'ACTIVE' %}
+                  <span class="px-1.5 py-0.2 rounded text-[9px] bg-rose-100 text-rose-800 font-bold">Unavailable</span>
+                  {% endif %}
+                {% else %}
+                  <span class="text-slate-400 italic">No teacher</span>
+                {% endif %}
+              </div>
+
+              {% if can_manage_assignments %}
+              <div class="space-x-1">
+                <button type="button"
+                        @click="
+                          assignMode = 'subject';
+                          selectedSectionId = '{{ item.section.id }}';
+                          selectedSectionName = '{{ item.section }}';
+                          selectedSubjectId = '{{ sinfo.subject.id }}';
+                          selectedSubjectName = '{{ sinfo.subject.name }}';
+                          assignModalOpen = true;
+                        "
+                        class="text-[11px] text-indigo-600 hover:underline font-semibold">
+                  {% if sinfo.assignment %}Replace{% else %}Assign{% endif %}
+                </button>
+                {% if sinfo.assignment %}
+                <button type="button"
+                        @click="
+                          endAssignmentId = '{{ sinfo.assignment.id }}';
+                          endAssignmentType = 'subject';
+                          endModalOpen = true;
+                        "
+                        class="text-[11px] text-rose-500 hover:underline font-semibold">
+                  End
+                </button>
+                {% endif %}
+              </div>
+              {% endif %}
+            </div>
+            {% empty %}
+            <p class="text-xs text-slate-400 py-2">No subjects mapped to this grade level.</p>
+            {% endfor %}
+          </div>
+        </div>
+
+      </div>
+      {% empty %}
+      <div class="col-span-2 p-8 text-center bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-400">
+        No active sections found for academic year {{ selected_year.name }}.
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Teacher Workload Table -->
+  <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
+    <div>
+      <h2 class="text-base font-bold text-slate-900 dark:text-white">Teacher Workload Summary</h2>
+      <p class="text-xs text-slate-500">Distribution of class teacher and subject assignments for {{ selected_year.name }}</p>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase text-slate-500 border-b">
+          <tr>
+            <th class="py-2.5 px-3">Teacher</th>
+            <th class="py-2.5 px-3">Working Shifts</th>
+            <th class="py-2.5 px-3">Class Teacher Sections</th>
+            <th class="py-2.5 px-3">Subject Assignments</th>
+            <th class="py-2.5 px-3 text-right">Total Workload</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+          {% for w in workload %}
+          <tr>
+            <td class="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+              <a href="{% url 'staff:profile' pk=w.staff.id %}" class="hover:text-indigo-600">{{ w.staff.full_name }}</a>
+            </td>
+            <td class="py-2.5 px-3">
+              {% for s in w.shifts %}
+              <span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-[10px]">{{ s.name }}</span>
+              {% endfor %}
+            </td>
+            <td class="py-2.5 px-3">
+              {% if w.class_teacher_count > 0 %}
+              <span class="font-bold text-emerald-600">{{ w.class_teacher_count }}</span>
+              <span class="text-slate-400 text-[10px]">({% for sec in w.class_teacher_sections %}{{ sec.name }}{% if not forloop.last %}, {% endif %}{% endfor %})</span>
+              {% else %}
+              <span class="text-slate-400">0</span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 px-3">
+              <span class="font-bold text-indigo-600">{{ w.subject_teacher_count }}</span>
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
+              {{ w.total_assignments }}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="py-6 text-center text-slate-400">No teaching staff active in this academic year.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- MODALS -->
+
+  <!-- 1. Assign / Replace Teacher Modal -->
+  <div x-show="assignModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white">
+        <span x-text="assignMode === 'class' ? 'Assign Class Teacher' : 'Assign Subject Teacher'"></span>
+      </h3>
+      <p class="text-xs text-slate-500">
+        Section: <strong x-text="selectedSectionName"></strong>
+        <span x-show="assignMode === 'subject'"> • Subject: <strong x-text="selectedSubjectName"></strong></span>
+      </p>
+
+      <!-- Form for Class Teacher -->
+      <form x-show="assignMode === 'class'" method="post" action="{% url 'staff:assign_class_teacher' %}" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="section_id" :value="selectedSectionId">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Select Teacher *</label>
+          <select name="staff_id" required class="input-field">
+            <option value="">-- Choose Teaching Staff --</option>
+            {% for t in teachers %}
+            <option value="{{ t.id }}">{{ t.full_name }} (Shifts: {% for s in t.shifts.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="assignModalOpen = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Confirm Assignment</button>
+        </div>
+      </form>
+
+      <!-- Form for Subject Teacher -->
+      <form x-show="assignMode === 'subject'" method="post" action="{% url 'staff:assign_subject_teacher' %}" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="section_id" :value="selectedSectionId">
+        <input type="hidden" name="subject_id" :value="selectedSubjectId">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Select Teacher *</label>
+          <select name="staff_id" required class="input-field">
+            <option value="">-- Choose Teaching Staff --</option>
+            {% for t in teachers %}
+            <option value="{{ t.id }}">{{ t.full_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="assignModalOpen = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Confirm Assignment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 2. End Assignment Confirmation Modal -->
+  <div x-show="endModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-rose-600">End Teacher Assignment</h3>
+      <p class="text-xs text-slate-500">
+        Are you sure you want to end this active teacher assignment? It will be marked inactive and an audit event will be recorded.
+      </p>
+
+      <form method="post" :action="'/staff/assignments/end/' + endAssignmentId + '/'" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="type" :value="endAssignmentType">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Reason *</label>
+          <input type="text" name="reason" required class="input-field" placeholder="e.g. Schedule adjustment, teacher request">
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="endModalOpen = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary bg-rose-600 hover:bg-rose-700 text-xs py-2 px-4">End Assignment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 3. Copy Assignments Modal -->
+  <div x-show="copyModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white">Copy Assignments From Previous Year</h3>
+      <p class="text-xs text-slate-500">
+        Propose carrying over class teacher and subject assignments to <strong>{{ selected_year.name }}</strong> by matching sections on grade level, name, and shift. Existing assignments will never be overwritten.
+      </p>
+
+      <form id="copy-preview-form"
+            hx-get="{% url 'staff:copy_assignments_preview' %}"
+            hx-target="#copy-preview-results"
+            class="space-y-4">
+        <input type="hidden" name="target_year" value="{{ selected_year.id }}">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Source Academic Year *</label>
+          <select name="source_year" required class="input-field">
+            <option value="">-- Choose Source Year --</option>
+            {% for y in academic_years %}
+            {% if y.id != selected_year.id %}
+            <option value="{{ y.id }}">{{ y.name }}</option>
+            {% endif %}
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex justify-end space-x-2">
+          <button type="button" @click="copyModalOpen = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Preview Transfer</button>
+        </div>
+      </form>
+
+      <div id="copy-preview-results" class="pt-2"></div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
