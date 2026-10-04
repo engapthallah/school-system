@@ -26,12 +26,14 @@ INSTALLED_APPS = [
     'apps.accounts.apps.AccountsConfig',
     'apps.academics.apps.AcademicsConfig',
     'apps.students.apps.StudentsConfig',
+    'apps.staff.apps.StaffConfig',
 ]
 
-# Phase 1 Configuration Defaults
+# Phase 1 / Phase 2 Configuration Defaults
 DEFAULT_SECTION_CAPACITY = 35
 DEFAULT_PHONE_REGION = 'SO'
 ADMISSION_NUMBER_FORMAT = "ADM-{year}-{seq:04d}"
+STAFF_NUMBER_FORMAT = "STF-{year}-{seq:04d}"
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
