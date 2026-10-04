@@ -34,6 +34,7 @@ class TeachingDay(BaseModel):
         (5, 'Saturday'),
         (6, 'Sunday'),
     ]
+    WEEKDAY_NAMES = dict(WEEKDAY_CHOICES)
 
     weekday = models.SmallIntegerField(unique=True, choices=WEEKDAY_CHOICES)
     is_teaching = models.BooleanField(default=False)

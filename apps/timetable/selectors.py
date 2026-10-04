@@ -1,10 +1,12 @@
+from datetime import datetime
 from typing import Dict, Any, Optional, List
+from zoneinfo import ZoneInfo
 from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.academics.models import AcademicYear, Shift, Section, GradeLevelSubject, GradeLevel, Subject
-from apps.staff.models import SubjectTeacherAssignment
-from apps.timetable.models import TeachingDay, Period, SubjectWeeklyLoad, TimetableEntry
+from apps.staff.models import SubjectTeacherAssignment, StaffMember, StaffStatus, PositionCategory
+from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
 
 
 def get_setup_checklist(academic_year: Optional[AcademicYear] = None) -> Dict[str, Any]:
@@ -168,3 +170,314 @@ def get_setup_checklist(academic_year: Optional[AcademicYear] = None) -> Dict[st
             "timetables": timetables_step,
         }
     }
+
+
+def get_section_grid(section: Section) -> Dict[str, Any]:
+    """
+    Returns the timetable grid for a section in constant number of queries (3 queries):
+    - teaching days
+    - active periods for the section's shift (ordered)
+    - active timetable entries for the section
+    """
+    teaching_days = list(TeachingDay.objects.filter(is_teaching=True).order_by('weekday'))
+    periods = list(Period.objects.filter(shift=section.shift, is_active=True).order_by('order'))
+    entries = list(
+        TimetableEntry.objects.filter(section=section, is_active=True)
+        .select_related('subject', 'staff')
+    )
+
+    entries_map = {(e.weekday, e.period_id): e for e in entries}
+
+    grid_rows = []
+    for period in periods:
+        cells = {}
+        for td in teaching_days:
+            cells[td.weekday] = entries_map.get((td.weekday, period.id))
+        grid_rows.append({
+            "period": period,
+            "cells": cells,
+        })
+
+    return {
+        "section": section,
+        "teaching_days": teaching_days,
+        "periods": periods,
+        "grid_rows": grid_rows,
+        "entries_map": entries_map,
+        "total_entries": len(entries),
+    }
+
+
+def get_teacher_timetable(staff: StaffMember, academic_year: Optional[AcademicYear] = None) -> Dict[str, Any]:
+    """
+    Returns the timetable for a staff member across all shifts for an academic year (constant queries).
+    """
+    if academic_year is None:
+        academic_year = AcademicYear.objects.filter(is_current=True).first()
+        if not academic_year:
+            academic_year = AcademicYear.objects.order_by('-start_date').first()
+
+    teaching_days = list(TeachingDay.objects.filter(is_teaching=True).order_by('weekday'))
+    entries = list(
+        TimetableEntry.objects.filter(
+            staff=staff,
+            academic_year=academic_year,
+            is_active=True
+        )
+        .select_related('section', 'subject', 'period', 'period__shift')
+        .order_by('weekday', 'start_time')
+    )
+
+    day_entries: Dict[int, List[TimetableEntry]] = {td.weekday: [] for td in teaching_days}
+    for e in entries:
+        if e.weekday in day_entries:
+            day_entries[e.weekday].append(e)
+
+    return {
+        "staff": staff,
+        "academic_year": academic_year,
+        "teaching_days": teaching_days,
+        "day_entries": day_entries,
+        "entries": entries,
+        "total_periods": len(entries),
+    }
+
+
+def get_teacher_today_schedule(staff: StaffMember, reference_dt: Optional[datetime] = None) -> Dict[str, Any]:
+    """
+    Returns the teacher's schedule for today computed in the project timezone Africa/Mogadishu (constant queries).
+    Empty on a non-teaching day.
+    """
+    mogadishu_tz = ZoneInfo("Africa/Mogadishu")
+    if reference_dt:
+        now_local = reference_dt.astimezone(mogadishu_tz)
+    else:
+        now_local = timezone.now().astimezone(mogadishu_tz)
+
+    today_weekday = now_local.weekday()
+
+    teaching_day = TeachingDay.objects.filter(weekday=today_weekday, is_teaching=True).first()
+    if not teaching_day:
+        return {
+            "date": now_local.date(),
+            "weekday": today_weekday,
+            "weekday_name": TeachingDay.WEEKDAY_NAMES.get(today_weekday, str(today_weekday)),
+            "is_teaching_day": False,
+            "lessons": [],
+            "total_lessons": 0,
+        }
+
+    lessons = list(
+        TimetableEntry.objects.filter(
+            staff=staff,
+            academic_year__is_current=True,
+            weekday=today_weekday,
+            is_active=True
+        )
+        .select_related('section', 'subject', 'period', 'period__shift')
+        .order_by('start_time')
+    )
+
+    return {
+        "date": now_local.date(),
+        "weekday": today_weekday,
+        "weekday_name": teaching_day.name,
+        "is_teaching_day": True,
+        "lessons": lessons,
+        "total_lessons": len(lessons),
+    }
+
+
+def get_section_completeness(section: Section) -> Dict[str, Any]:
+    """
+    Calculates completeness for a section (constant queries):
+    - scheduled periods per subject vs periods_per_week
+    - empty lesson periods count
+    - over-schedule warnings
+    """
+    gl_subjects = list(
+        GradeLevelSubject.objects.filter(grade_level=section.grade_level)
+        .select_related('subject')
+    )
+    weekly_loads = {
+        l.subject_id: l.periods_per_week
+        for l in SubjectWeeklyLoad.objects.filter(grade_level=section.grade_level, is_active=True)
+    }
+    teaching_days_count = TeachingDay.objects.filter(is_teaching=True).count()
+    lesson_periods_count = Period.objects.filter(
+        shift=section.shift,
+        kind=PeriodKind.LESSON,
+        is_active=True
+    ).count()
+
+    scheduled_counts = {
+        item['subject_id']: item['count']
+        for item in TimetableEntry.objects.filter(section=section, is_active=True)
+        .values('subject_id')
+        .annotate(count=Count('id'))
+    }
+
+    subjects_summary = []
+    total_scheduled = 0
+    total_required = 0
+    has_over_schedule = False
+
+    for gls in gl_subjects:
+        subj = gls.subject
+        required = weekly_loads.get(subj.id)
+        scheduled = scheduled_counts.get(subj.id, 0)
+        total_scheduled += scheduled
+        if required is not None:
+            total_required += required
+
+        is_over = required is not None and scheduled > required
+        if is_over:
+            has_over_schedule = True
+
+        subjects_summary.append({
+            "subject": subj,
+            "required_periods": required,
+            "scheduled_periods": scheduled,
+            "is_complete": required is not None and scheduled == required,
+            "is_over": is_over,
+            "is_under": required is not None and scheduled < required,
+        })
+
+    total_available_lesson_slots = teaching_days_count * lesson_periods_count
+    empty_lesson_slots = max(0, total_available_lesson_slots - total_scheduled)
+
+    return {
+        "section": section,
+        "teaching_days_count": teaching_days_count,
+        "lesson_periods_count": lesson_periods_count,
+        "total_available_lesson_slots": total_available_lesson_slots,
+        "total_scheduled": total_scheduled,
+        "total_required": total_required,
+        "empty_lesson_slots": empty_lesson_slots,
+        "subjects_summary": subjects_summary,
+        "has_over_schedule": has_over_schedule,
+        "is_complete": empty_lesson_slots == 0 and not has_over_schedule,
+    }
+
+
+def get_teacher_weekly_load(academic_year: Optional[AcademicYear] = None) -> List[Dict[str, Any]]:
+    """
+    Returns weekly teaching workload for all active teachers in academic_year (constant queries).
+    Includes total periods and shift breakdown.
+    """
+    if academic_year is None:
+        academic_year = AcademicYear.objects.filter(is_current=True).first()
+        if not academic_year:
+            academic_year = AcademicYear.objects.order_by('-start_date').first()
+
+    teachers = list(
+        StaffMember.objects.filter(
+            position__category=PositionCategory.TEACHING,
+            status=StaffStatus.ACTIVE
+        )
+        .select_related('position')
+        .prefetch_related('shifts')
+        .order_by('first_name', 'last_name')
+    )
+
+    if not academic_year or not teachers:
+        return []
+
+    # Aggregate entries by (staff_id, period__shift_id, period__shift__name)
+    raw_counts = (
+        TimetableEntry.objects.filter(
+            academic_year=academic_year,
+            is_active=True
+        )
+        .values('staff_id', 'period__shift_id', 'period__shift__name')
+        .annotate(count=Count('id'))
+    )
+
+    teacher_shift_counts: Dict[Any, Dict[str, int]] = {}
+    teacher_total_counts: Dict[Any, int] = {}
+    for row in raw_counts:
+        s_id = row['staff_id']
+        shift_name = row['period__shift__name'] or "Unknown Shift"
+        cnt = row['count']
+        teacher_shift_counts.setdefault(s_id, {})[shift_name] = cnt
+        teacher_total_counts[s_id] = teacher_total_counts.get(s_id, 0) + cnt
+
+    result = []
+    for teacher in teachers:
+        total = teacher_total_counts.get(teacher.id, 0)
+        shifts_breakdown = teacher_shift_counts.get(teacher.id, {})
+        result.append({
+            "teacher": teacher,
+            "total_periods": total,
+            "shifts_breakdown": shifts_breakdown,
+            "assigned_shifts": [s.name for s in teacher.shifts.all()],
+        })
+
+    return result
+
+
+def get_entries_needing_attention(academic_year: Optional[AcademicYear] = None) -> List[Dict[str, Any]]:
+    """
+    Returns active timetable entries that need attention (constant queries):
+    - no active subject teacher assignment exists
+    - stored teacher differs from active assignment
+    - teacher is not ACTIVE
+    """
+    if academic_year is None:
+        academic_year = AcademicYear.objects.filter(is_current=True).first()
+        if not academic_year:
+            academic_year = AcademicYear.objects.order_by('-start_date').first()
+
+    if not academic_year:
+        return []
+
+    active_entries = list(
+        TimetableEntry.objects.filter(
+            academic_year=academic_year,
+            is_active=True
+        )
+        .select_related('section', 'subject', 'staff', 'period', 'period__shift')
+        .order_by('section__name', 'weekday', 'start_time')
+    )
+
+    active_assignments = {
+        (a.section_id, a.subject_id): a
+        for a in SubjectTeacherAssignment.objects.filter(
+            section__academic_year=academic_year,
+            is_active=True
+        ).select_related('staff')
+    }
+
+    issues = []
+    for entry in active_entries:
+        asgn = active_assignments.get((entry.section_id, entry.subject_id))
+        reasons = []
+
+        if not asgn:
+            reasons.append("No active subject teacher assigned for this section and subject.")
+        else:
+            if asgn.staff_id != entry.staff_id:
+                reasons.append(
+                    f"Stored teacher is {entry.staff.full_name}, but current active assignment is {asgn.staff.full_name}."
+                )
+
+        if entry.staff.status != StaffStatus.ACTIVE:
+            reasons.append(
+                f"Assigned teacher {entry.staff.full_name} is {entry.staff.get_status_display()}."
+            )
+
+        if reasons:
+            issues.append({
+                "entry": entry,
+                "section": entry.section,
+                "subject": entry.subject,
+                "weekday": entry.weekday,
+                "weekday_name": TeachingDay.WEEKDAY_NAMES.get(entry.weekday, str(entry.weekday)),
+                "period": entry.period,
+                "current_teacher": entry.staff,
+                "assigned_teacher": asgn.staff if asgn else None,
+                "reasons": reasons,
+            })
+
+    return issues
+

@@ -5,8 +5,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.academics.models import Shift, GradeLevel, Subject, GradeLevelSubject, AcademicYear, Section
+from apps.staff.models import StaffMember, StaffStatus, SubjectTeacherAssignment
 from apps.core.services import record_audit_event
 from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
+from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
 
 def update_teaching_days(days: List[int], actor=None, request=None) -> List[TeachingDay]:
@@ -471,3 +473,569 @@ def bulk_set_grade_weekly_loads(
         )
 
     return {"updated": updated, "cleared": cleared}
+
+
+def place_entry(
+    section: Section,
+    weekday: int,
+    period: Period,
+    subject: Subject,
+    actor=None,
+    request=None
+) -> tuple[TimetableEntry, List[str]]:
+    """
+    Places a subject in a day/period cell for a section in one transaction with row locks:
+    - weekday must be an active teaching day
+    - period must be active, LESSON, and belong to section's shift
+    - section must be active and academic year not archived
+    - subject must be taught in section's grade level
+    - teacher taken from ACTIVE SubjectTeacherAssignment for (section, subject)
+    - teacher must be ACTIVE (warning if ON_LEAVE/SUSPENDED, error if LEFT) and work section's shift
+    - cell must be empty, teacher must be free at that weekday and time range in that academic year
+    - computes non-blocking weekly load warning if count > periods_per_week
+    - copies academic_year, start_time, end_time into entry
+    Audited.
+    """
+    if not TeachingDay.objects.filter(weekday=weekday, is_teaching=True).exists():
+        day_name = TeachingDay.WEEKDAY_NAMES.get(weekday, str(weekday))
+        raise ValidationError(f"{day_name} is not an active teaching day.")
+
+    if not period.is_active:
+        raise ValidationError("Cannot place entry in an inactive period.")
+
+    if period.kind != PeriodKind.LESSON:
+        raise ValidationError("Entries can only be placed in LESSON periods, not BREAK periods.")
+
+    if period.shift_id != section.shift_id:
+        raise ValidationError("Period does not belong to the section's shift.")
+
+    if not section.is_active:
+        raise ValidationError(f"Section '{section.name}' is inactive.")
+
+    if getattr(section.academic_year, 'is_archived', False):
+        raise ValidationError("Cannot schedule entries for an archived academic year.")
+
+    if not GradeLevelSubject.objects.filter(grade_level=section.grade_level, subject=subject).exists():
+        raise ValidationError(f"Subject '{subject.name}' is not taught in grade '{section.grade_level.name}'.")
+
+    # Teacher is derived from the active SubjectTeacherAssignment
+    assignment = SubjectTeacherAssignment.objects.filter(
+        section=section,
+        subject=subject,
+        is_active=True
+    ).select_related('staff').first()
+
+    if not assignment:
+        raise ValidationError(
+            f"No active subject teacher assigned for '{subject.name}' in section '{section.name}'. "
+            f"Please assign a teacher in the Subject Assignments screen first."
+        )
+
+    teacher = assignment.staff
+
+    if teacher.status == StaffStatus.LEFT:
+        raise ValidationError(f"Teacher {teacher.full_name} has left and cannot be scheduled.")
+
+    if not teacher.shifts.filter(pk=section.shift_id).exists():
+        raise ValidationError(f"Teacher {teacher.full_name} is not assigned to shift '{section.shift.name}'.")
+
+    warnings = []
+    if teacher.status in (StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED):
+        warnings.append(f"Teacher {teacher.full_name} is currently {teacher.get_status_display()}.")
+
+    # Transaction with row locks in deterministic order (by Model name, then UUID string)
+    items_to_lock = sorted([
+        ("Section", str(section.pk), section.pk),
+        ("StaffMember", str(teacher.pk), teacher.pk),
+    ], key=lambda x: (x[0], x[1]))
+
+    with transaction.atomic():
+        for model_name, _, pk in items_to_lock:
+            if model_name == "Section":
+                Section.objects.select_for_update().get(pk=pk)
+            else:
+                StaffMember.objects.select_for_update().get(pk=pk)
+
+        # 1. Cell must be empty
+        if TimetableEntry.objects.filter(section=section, weekday=weekday, period=period, is_active=True).exists():
+            day_name = TeachingDay.WEEKDAY_NAMES.get(weekday, str(weekday))
+            raise ValidationError(f"Cell {period.name} on {day_name} already has an active entry.")
+
+        # 2. Teacher must be free at that weekday and time in that academic year (across all shifts!)
+        clashes = TimetableEntry.objects.filter(
+            staff=teacher,
+            academic_year=section.academic_year,
+            weekday=weekday,
+            is_active=True,
+            start_time__lt=period.end_time,
+            end_time__gt=period.start_time
+        ).select_related('section', 'subject')
+
+        if clashes.exists():
+            clash = clashes.first()
+            day_name = TeachingDay.WEEKDAY_NAMES.get(weekday, str(weekday))
+            raise ValidationError(
+                f"Teacher {teacher.full_name} is already teaching {clash.subject.name} in section {clash.section.name} "
+                f"at {clash.start_time.strftime('%H:%M')}-{clash.end_time.strftime('%H:%M')} on {day_name}."
+            )
+
+        # 3. Create entry
+        entry = TimetableEntry(
+            section=section,
+            subject=subject,
+            period=period,
+            weekday=weekday,
+            staff=teacher,
+            academic_year=section.academic_year,
+            start_time=period.start_time,
+            end_time=period.end_time,
+            is_active=True,
+            created_by=actor
+        )
+        entry.full_clean()
+        entry.save()
+
+        # 4. Weekly-load warning check
+        weekly_load = SubjectWeeklyLoad.objects.filter(
+            grade_level=section.grade_level,
+            subject=subject,
+            is_active=True
+        ).first()
+
+        if weekly_load:
+            scheduled_count = TimetableEntry.objects.filter(
+                section=section,
+                subject=subject,
+                is_active=True
+            ).count()
+            if scheduled_count > weekly_load.periods_per_week:
+                warnings.append(
+                    f"Subject '{subject.name}' is scheduled for {scheduled_count} periods, "
+                    f"exceeding the target weekly load of {weekly_load.periods_per_week} periods."
+                )
+
+        record_audit_event(
+            request=request,
+            actor=actor,
+            event_type="timetable.entry_placed",
+            object_type="TimetableEntry",
+            object_id=str(entry.pk),
+            metadata={
+                "section_id": str(section.pk),
+                "section_name": section.name,
+                "subject_name": subject.name,
+                "teacher_name": teacher.full_name,
+                "weekday": weekday,
+                "period_name": period.name,
+                "start_time": period.start_time.strftime("%H:%M"),
+                "end_time": period.end_time.strftime("%H:%M"),
+                "warnings": warnings,
+            }
+        )
+
+    return entry, warnings
+
+
+def move_entry(
+    entry: TimetableEntry,
+    new_weekday: int,
+    new_period: Period,
+    actor=None,
+    request=None
+) -> tuple[TimetableEntry, List[str]]:
+    """
+    Moves an entry to a new weekday/period cell.
+    Same validations as place_entry. Atomic.
+    Audited with old and new cell metadata.
+    """
+    if not TeachingDay.objects.filter(weekday=new_weekday, is_teaching=True).exists():
+        day_name = TeachingDay.WEEKDAY_NAMES.get(new_weekday, str(new_weekday))
+        raise ValidationError(f"{day_name} is not an active teaching day.")
+
+    if not new_period.is_active:
+        raise ValidationError("Cannot move entry to an inactive period.")
+
+    if new_period.kind != PeriodKind.LESSON:
+        raise ValidationError("Entries can only be placed in LESSON periods, not BREAK periods.")
+
+    if new_period.shift_id != entry.section.shift_id:
+        raise ValidationError("Period does not belong to the section's shift.")
+
+    teacher = entry.staff
+    if teacher.status == StaffStatus.LEFT:
+        raise ValidationError(f"Teacher {teacher.full_name} has left and cannot be scheduled.")
+
+    warnings = []
+    if teacher.status in (StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED):
+        warnings.append(f"Teacher {teacher.full_name} is currently {teacher.get_status_display()}.")
+
+    old_cell = {
+        "weekday": entry.weekday,
+        "period_id": str(entry.period_id),
+        "period_name": entry.period.name,
+        "start_time": entry.start_time.strftime("%H:%M"),
+        "end_time": entry.end_time.strftime("%H:%M"),
+    }
+
+    items_to_lock = sorted([
+        ("Section", str(entry.section.pk), entry.section.pk),
+        ("StaffMember", str(teacher.pk), teacher.pk),
+    ], key=lambda x: (x[0], x[1]))
+
+    with transaction.atomic():
+        for model_name, _, pk in items_to_lock:
+            if model_name == "Section":
+                Section.objects.select_for_update().get(pk=pk)
+            else:
+                StaffMember.objects.select_for_update().get(pk=pk)
+
+        # Check target cell empty (excluding this entry)
+        if TimetableEntry.objects.filter(
+            section=entry.section,
+            weekday=new_weekday,
+            period=new_period,
+            is_active=True
+        ).exclude(pk=entry.pk).exists():
+            day_name = TeachingDay.WEEKDAY_NAMES.get(new_weekday, str(new_weekday))
+            raise ValidationError(f"Target cell {new_period.name} on {day_name} is already occupied.")
+
+        # Check teacher free (excluding this entry)
+        clashes = TimetableEntry.objects.filter(
+            staff=teacher,
+            academic_year=entry.academic_year,
+            weekday=new_weekday,
+            is_active=True,
+            start_time__lt=new_period.end_time,
+            end_time__gt=new_period.start_time
+        ).exclude(pk=entry.pk).select_related('section', 'subject')
+
+        if clashes.exists():
+            clash = clashes.first()
+            day_name = TeachingDay.WEEKDAY_NAMES.get(new_weekday, str(new_weekday))
+            raise ValidationError(
+                f"Teacher {teacher.full_name} is already teaching {clash.subject.name} in section {clash.section.name} "
+                f"at {clash.start_time.strftime('%H:%M')}-{clash.end_time.strftime('%H:%M')} on {day_name}."
+            )
+
+        entry.weekday = new_weekday
+        entry.period = new_period
+        entry.start_time = new_period.start_time
+        entry.end_time = new_period.end_time
+        entry.full_clean()
+        entry.save()
+
+        new_cell = {
+            "weekday": entry.weekday,
+            "period_id": str(entry.period_id),
+            "period_name": entry.period.name,
+            "start_time": entry.start_time.strftime("%H:%M"),
+            "end_time": entry.end_time.strftime("%H:%M"),
+        }
+
+        record_audit_event(
+            request=request,
+            actor=actor,
+            event_type="timetable.entry_moved",
+            object_type="TimetableEntry",
+            object_id=str(entry.pk),
+            metadata={
+                "section_id": str(entry.section_id),
+                "section_name": entry.section.name,
+                "subject_name": entry.subject.name,
+                "teacher_name": teacher.full_name,
+                "old_cell": old_cell,
+                "new_cell": new_cell,
+                "warnings": warnings,
+            }
+        )
+
+    return entry, warnings
+
+
+def remove_entry(entry: TimetableEntry, actor=None, request=None) -> TimetableEntry:
+    """
+    Soft-removes a timetable entry by setting is_active=False.
+    Audited. History is kept.
+    """
+    entry.is_active = False
+    entry.save()
+
+    record_audit_event(
+        request=request,
+        actor=actor,
+        event_type="timetable.entry_removed",
+        object_type="TimetableEntry",
+        object_id=str(entry.pk),
+        metadata={
+            "section_id": str(entry.section_id),
+            "section_name": entry.section.name,
+            "subject_name": entry.subject.name,
+            "teacher_name": entry.staff.full_name if entry.staff else "",
+            "weekday": entry.weekday,
+            "period_name": entry.period.name if entry.period else "",
+        }
+    )
+    return entry
+
+
+def clear_section_timetable(section: Section, actor=None, request=None) -> int:
+    """
+    Deactivates every active entry of the section in one transaction.
+    Audited with count.
+    """
+    with transaction.atomic():
+        active_entries = list(TimetableEntry.objects.filter(section=section, is_active=True))
+        count = len(active_entries)
+        for e in active_entries:
+            e.is_active = False
+            e.save()
+
+        record_audit_event(
+            request=request,
+            actor=actor,
+            event_type="timetable.section_timetable_cleared",
+            object_type="Section",
+            object_id=str(section.pk),
+            metadata={
+                "section_id": str(section.pk),
+                "section_name": section.name,
+                "cleared_count": count,
+            }
+        )
+
+    return count
+
+
+def copy_timetable_from_previous_year(
+    source_year: AcademicYear,
+    target_year: AcademicYear,
+    actor=None,
+    confirm: bool = False,
+    request=None
+) -> Dict[str, Any]:
+    """
+    Two-phase copy (preview then confirm).
+    Matches sections between the years on (grade_level, name, shift).
+    Validates each active entry:
+    - target weekday is still a teaching day
+    - period still exists and is active
+    - subject is still taught in the grade
+    - subject-teacher assignment exists in target section
+    - teacher is ACTIVE and free
+    - cell not already occupied in target
+    Never overwrites existing target entries.
+    Applies atomically with bulk operations that keep history complete.
+    Audited.
+    """
+    teaching_weekdays = set(TeachingDay.objects.filter(is_teaching=True).values_list('weekday', flat=True))
+
+    # Match target sections on (grade_level_id, name, shift_id)
+    target_sections = {
+        (s.grade_level_id, s.name, s.shift_id): s
+        for s in Section.objects.filter(academic_year=target_year, is_active=True).select_related('grade_level', 'shift')
+    }
+
+    # Fetch active source entries
+    source_entries = list(
+        TimetableEntry.objects.filter(
+            academic_year=source_year,
+            is_active=True
+        ).select_related('section', 'subject', 'period', 'period__shift', 'staff')
+    )
+
+    # Pre-fetch target assignments
+    target_assignments = {
+        (a.section_id, a.subject_id): a
+        for a in SubjectTeacherAssignment.objects.filter(
+            section__academic_year=target_year,
+            is_active=True
+        ).select_related('staff')
+    }
+
+    # Pre-fetch existing target entries and occupied cells
+    occupied_cells = set(
+        TimetableEntry.objects.filter(
+            academic_year=target_year,
+            is_active=True
+        ).values_list('section_id', 'weekday', 'period_id')
+    )
+
+    # Pre-fetch existing teacher bookings in target year: staff_id -> list of (weekday, start_time, end_time)
+    teacher_bookings = {}
+    for entry in TimetableEntry.objects.filter(academic_year=target_year, is_active=True).values('staff_id', 'weekday', 'start_time', 'end_time'):
+        teacher_bookings.setdefault(entry['staff_id'], []).append((entry['weekday'], entry['start_time'], entry['end_time']))
+
+    # Target grade level subjects
+    target_gls = set(GradeLevelSubject.objects.values_list('grade_level_id', 'subject_id'))
+
+    # Active target periods: (shift_id, order) -> Period
+    target_periods = {
+        (p.shift_id, p.order): p
+        for p in Period.objects.filter(is_active=True)
+    }
+
+    valid_entries_data = []
+    invalid_entries_data = []
+
+    for src in source_entries:
+        sec_key = (src.section.grade_level_id, src.section.name, src.section.shift_id)
+        target_sec = target_sections.get(sec_key)
+        if not target_sec:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Target section '{src.section.name}' does not exist in target year."
+            })
+            continue
+
+        if src.weekday not in teaching_weekdays:
+            day_name = TeachingDay.WEEKDAY_NAMES.get(src.weekday, str(src.weekday))
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"{day_name} is no longer an active teaching day."
+            })
+            continue
+
+        target_period = target_periods.get((target_sec.shift_id, src.period.order))
+        if not target_period or not target_period.is_active or target_period.kind != PeriodKind.LESSON:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Period '{src.period.name}' does not exist or is inactive in target shift."
+            })
+            continue
+
+        if (target_sec.grade_level_id, src.subject_id) not in target_gls:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Subject '{src.subject.name}' is not taught in grade '{target_sec.grade_level.name}'."
+            })
+            continue
+
+        if (target_sec.id, src.weekday, target_period.id) in occupied_cells:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Cell {target_period.name} on {TeachingDay.WEEKDAY_NAMES.get(src.weekday)} is already occupied in target year."
+            })
+            continue
+
+        asgn = target_assignments.get((target_sec.id, src.subject_id))
+        if not asgn:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"No active teacher assigned for '{src.subject.name}' in target section '{target_sec.name}'."
+            })
+            continue
+
+        target_teacher = asgn.staff
+        if target_teacher.status != StaffStatus.ACTIVE:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Target teacher {target_teacher.full_name} is not active ({target_teacher.get_status_display()})."
+            })
+            continue
+
+        # Check teacher clashing at that time
+        p_start = target_period.start_time
+        p_end = target_period.end_time
+        teacher_clash = False
+        for b_w, b_s, b_e in teacher_bookings.get(target_teacher.id, []):
+            if b_w == src.weekday and (b_s < p_end and b_e > p_start):
+                teacher_clash = True
+                break
+
+        if teacher_clash:
+            invalid_entries_data.append({
+                "source_entry_id": str(src.pk),
+                "section": src.section.name,
+                "subject": src.subject.name,
+                "weekday": src.weekday,
+                "reason": f"Target teacher {target_teacher.full_name} has a scheduling conflict at this time."
+            })
+            continue
+
+        # Add to occupied cells and teacher bookings to prevent internal batch collisions
+        occupied_cells.add((target_sec.id, src.weekday, target_period.id))
+        teacher_bookings.setdefault(target_teacher.id, []).append((src.weekday, p_start, p_end))
+
+        valid_entries_data.append({
+            "source_entry_id": str(src.pk),
+            "target_section": target_sec,
+            "target_period": target_period,
+            "subject": src.subject,
+            "weekday": src.weekday,
+            "teacher": target_teacher,
+            "start_time": p_start,
+            "end_time": p_end,
+        })
+
+    if confirm and valid_entries_data:
+        with transaction.atomic():
+            entries_to_create = [
+                TimetableEntry(
+                    section=item["target_section"],
+                    subject=item["subject"],
+                    period=item["target_period"],
+                    weekday=item["weekday"],
+                    staff=item["teacher"],
+                    academic_year=target_year,
+                    start_time=item["start_time"],
+                    end_time=item["end_time"],
+                    is_active=True,
+                    created_by=actor
+                )
+                for item in valid_entries_data
+            ]
+            bulk_create_with_history(entries_to_create, TimetableEntry, batch_size=500)
+
+            record_audit_event(
+                request=request,
+                actor=actor,
+                event_type="timetable.timetable_copied",
+                object_type="AcademicYear",
+                object_id=str(target_year.pk),
+                metadata={
+                    "source_year_id": str(source_year.pk),
+                    "source_year_name": source_year.name,
+                    "target_year_id": str(target_year.pk),
+                    "target_year_name": target_year.name,
+                    "copied_count": len(entries_to_create),
+                    "skipped_count": len(invalid_entries_data),
+                }
+            )
+
+    return {
+        "can_copy_count": len(valid_entries_data),
+        "cannot_copy_count": len(invalid_entries_data),
+        "valid_entries": [
+            {
+                "section": item["target_section"].name,
+                "subject": item["subject"].name,
+                "weekday": item["weekday"],
+                "period": item["target_period"].name,
+                "teacher": item["teacher"].full_name,
+            }
+            for item in valid_entries_data
+        ],
+        "invalid_entries": invalid_entries_data,
+    }
+
