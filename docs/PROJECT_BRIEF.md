@@ -1,9 +1,9 @@
 # PROJECT BRIEF: School Management System
 
 - **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
-- **Document Version**: 1.6
+- **Document Version**: 1.7
 - **Last Updated**: 2026-10-04
-- **Current Phase**: Phase 0 Done, Phase 1 Done, Phase 2 in Progress (Stage 1 Done: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping)
+- **Current Phase**: Phase 0 Done, Phase 1 Done, Phase 2 in Progress (Stage 1 Done: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Done: Timetable & Periods)
 
 ---
 
@@ -123,7 +123,7 @@ This document is the persistent memory and single source of truth for the projec
 
 ### Phase 2 Detailed Stages Breakdown
 - **Stage 1: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping** (`Done`): Configurable shifts (Morning/Afternoon), non-null shift on sections, complete staff model covering teaching, administrative and support staff, atomic staff number sequence (`STF-{year}-{seq:04d}`), audited staff lifecycle with cascade on `LEFT`, safe login creation with single-show temporary passwords, class and subject teacher assignments with primary-school bulk helper, copy assignments workflow, teacher student scoping in `students_visible_to` with multi-role union, field allowlists with `has_medical_alert`, IDOR protection, role-restricted UI with HTMX, staff CSV export, and demo seed `--staff-demo`.
-- **Stage 2: Timetable and Periods** (`Planned`): Timetable periods, weekly bell schedules per shift, room allocations, subject period allocation per section, clash prevention algorithms.
+- **Stage 2: Timetable and Periods** (`Done`): Dual-shift timetable architecture, PostgreSQL GiST exclusion constraints (`exclude_section_time_overlap`, `exclude_teacher_time_overlap`), immutable `timerange` function, deterministic row locking order (`section_id`, `staff_id`), cross-app registries in `apps/staff` and `apps/academics`, master setup checklist, periods generator, weekly loads, section master grids with live HTMX placement modal, conflict analysis, and completeness tracking, teacher schedules with East Africa Time (`Africa/Mogadishu`) today schedule, two-phase copy timetable from previous year, formula-injection-sanitized CSV exports, and `--timetable-demo` seed.
 - **Stage 3: Student Attendance (Daily by Class Teacher)** (`Planned`): Daily student attendance taken once per day by the section's active class teacher, present/absent/late/excused statuses, automated absence alerts.
 - **Stage 4: Staff Attendance & Phase 2 Closure** (`Planned`): Staff check-in/attendance logging, shift-based attendance reports, Phase 2 consolidation and hardening.
 
@@ -229,6 +229,12 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-04** | LEFT Ends Assignments and Deactivates Login | Transitioning staff status to `LEFT` atomically ends all active class and subject teacher assignments, sets `end_date`, and deactivates the linked login account in a single transaction. |
 | **2026-10-04** | Shift Times Set by Admin Before Timetable | Shift start and end times remain empty by default and must be configured by an Admin/Head Teacher prior to timetable creation in Stage 2. |
 | **2026-10-04** | Staff Number Format | Staff identifiers follow format `STF-{year}-{seq:04d}`, generated atomically with `select_for_update` on `StaffCounter`. |
+| **2026-10-04** | Dual-Shift Timetable with GiST Exclusion Constraints | Enforced mathematical clash prevention at the database level using PostgreSQL `BtreeGistExtension` exclusion constraints for both section time overlaps and teacher double-booking across shifts. |
+| **2026-10-04** | Immutable TimeRange Function for PostgreSQL Indexing | Created an immutable PostgreSQL function `timerange(time, time, text)` to construct indexable time ranges since native time range operators in PostgreSQL lack default btree_gist support without immutable functions. |
+| **2026-10-04** | Deterministic UUID Row Locking Order | Solved database deadlock risks under concurrent entry placement and moves by locking `section` first, then `staff`, in sorted primary key order before placing or validating entries. |
+| **2026-10-04** | Cross-App Registry Architecture | Decoupled timetable dependencies from `apps/staff` and `apps/academics` using dynamic listener registries (`register_subject_assignment_listener`, `register_staff_change_blocker`, `register_teacher_today_schedule_provider`, and `_ARCHIVE_BLOCKERS` with `prepend=True`), preserving strict modularity rules. |
+| **2026-10-04** | East Africa Time (`Africa/Mogadishu`) for Today Schedules | Configured teacher "Today's Lessons" cards to compute current weekday and active teaching slots strictly in Somali standard time. |
+| **2026-10-04** | Two-Phase Copy Timetable | Built an atomic two-phase preview and confirmed copy engine matching sections on `(grade_level, name, shift)` that validates active teacher assignments and skips conflicting or occupied cells. |
 
 ---
 
@@ -243,6 +249,7 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | `1.4` | Additional Hardening Fixes G1–G6: Resolved python-magic / libmagic1 Docker dependencies with platform markers, verified db.sqlite3 never committed and removed from working tree, untracked and documented standalone Tailwind CLI build workflow, expanded Accountant student visibility to all non-APPLICANT statuses with strict field privacy protections, cleaned duplicate settings/README sections, standardized on `.venv`, and expanded test suite to 86 tests. |
 | **2026-10-04** | `1.5` | Completed Phase 1 Stage 5: Yearly Promotion Engine. Implemented eligibility engine with reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option. Entire test suite (157 tests) passing. |
 | **2026-10-04** | `1.6` | Completed Phase 2 Stage 1: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping. Added Shift model and Section.shift migration, full apps/staff app (models, atomic counters, audited services, read-only Django admin), class/subject teacher assignments with primary-school bulk helper, copy assignments workflow, teacher student-scoping with multi-role union, field allowlists with has_medical_alert, IDOR protection, role-restricted UI with HTMX, staff CSV export, and --staff-demo command. Entire test suite (198 tests) passing. |
+| **2026-10-04** | `1.7` | Completed Phase 2 Stage 2: The Timetable. Created apps/timetable with TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, and TimetableEntry models featuring GiST exclusion constraints on section and teacher overlapping ranges across shifts; setup and entry services with deterministic row locking and simple_history tracking; cross-app listener registries in staff and academics; full UI with setup checklist, periods generator, weekly loads, section master grids, live HTMX cell placement modal, print views, teacher schedules in Africa/Mogadishu timezone, teacher workload analysis, formula-injection-safe CSV exports, --timetable-demo seed command, and performance tests for constant query counts. Entire test suite (233 tests) passing. |
 
 
 ---

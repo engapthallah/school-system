@@ -19,6 +19,11 @@ class Command(BaseCommand):
             action='store_true',
             help='Seeds shifts, positions, ~60 staff members (including ~44 teachers), user logins, and section/subject assignments across the current academic year.'
         )
+        parser.add_argument(
+            '--timetable-demo',
+            action='store_true',
+            help='Seeds 6 teaching days, standard shift period templates, grade subject weekly loads, and conflict-free timetable entries across sections.'
+        )
 
     def handle(self, *args, **options):
         settings_module = getattr(settings, 'SETTINGS_MODULE', '') or ''
@@ -31,6 +36,10 @@ class Command(BaseCommand):
 
         if options.get('staff_demo'):
             self.seed_staff_demo()
+            return
+
+        if options.get('timetable_demo'):
+            self.seed_timetable_demo()
             return
 
         self.stdout.write(self.style.SUCCESS("Starting Phase 0 database seeding..."))
@@ -598,4 +607,130 @@ class Command(BaseCommand):
             f" - Active Class Teacher Assignments: {active_ct}\n"
             f" - Active Subject Teacher Assignments: {active_st}"
         ))
+
+    def seed_timetable_demo(self):
+        from datetime import time
+        from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
+        from apps.staff.models import StaffMember, PositionCategory, SubjectTeacherAssignment
+        from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
+        from apps.timetable.services import (
+            update_teaching_days, generate_period_template, set_subject_weekly_load,
+            place_entry
+        )
+        from apps.timetable.selectors import get_section_completeness
+
+        self.stdout.write(self.style.SUCCESS("Starting Timetable demo seeding..."))
+
+        # 1. Ensure staff demo is present first
+        if not StaffMember.objects.filter(is_archived=False).exists() or not SubjectTeacherAssignment.objects.filter(is_active=True).exists():
+            self.stdout.write("Prerequisites missing: running staff demo seeding first...")
+            self.seed_staff_demo()
+
+        admin_user = User.objects.filter(phone_number='+252615000001').first()
+        current_year = AcademicYear.objects.filter(is_current=True).first()
+        if not current_year:
+            current_year = AcademicYear.objects.order_by('-start_date').first()
+
+        # 2. Teaching days (6 days: Mon-Sat, 0 to 5)
+        update_teaching_days([0, 1, 2, 3, 4, 5], actor=admin_user)
+        self.stdout.write(" - Configured 6 teaching days (Monday to Saturday)")
+
+        # 3. Standard period template for each active shift
+        shifts = Shift.objects.filter(is_active=True).order_by('order')
+        for shift in shifts:
+            if not shift.start_time or not shift.end_time:
+                if shift.code == 'MORNING':
+                    shift.start_time = time(7, 30)
+                    shift.end_time = time(12, 30)
+                else:
+                    shift.start_time = time(13, 0)
+                    shift.end_time = time(17, 30)
+                shift.save()
+
+            # Clear any periods and regenerate clean 6-lesson template with 30-min break after lesson 3
+            Period.objects.filter(shift=shift).delete()
+            generate_period_template(
+                shift=shift,
+                lesson_minutes=45,
+                first_lesson_start=shift.start_time,
+                breaks=[{
+                    'after_lesson': 3,
+                    'duration_minutes': 30,
+                    'name': 'Morning Break' if shift.code == 'MORNING' else 'Afternoon Break'
+                }],
+                confirm=True,
+                actor=admin_user
+            )
+            count = Period.objects.filter(shift=shift, is_active=True).count()
+            self.stdout.write(f" - Generated period template for shift '{shift.name}': {count} periods (including break)")
+
+        # 4. Configure weekly loads for each GradeLevel and Subject
+        gl_subjects = GradeLevelSubject.objects.select_related('grade_level', 'subject')
+        loads_count = 0
+        for gls in gl_subjects:
+            code = (gls.subject.code or "").upper()
+            name = (gls.subject.name or "").upper()
+            if any(k in code or k in name for k in ['MATH', 'ENG', 'SOM', 'ARB', 'SCI']):
+                target_periods = 5
+            elif any(k in code or k in name for k in ['ISL', 'TAR', 'REL']):
+                target_periods = 4
+            else:
+                target_periods = 3
+
+            set_subject_weekly_load(gls.grade_level, gls.subject, target_periods, actor=admin_user)
+            loads_count += 1
+        self.stdout.write(f" - Configured weekly period targets: {loads_count} grade-subject loads")
+
+        # 5. Populate timetable entries
+        sections = list(Section.objects.filter(academic_year=current_year, is_active=True).select_related('grade_level', 'shift'))
+        teaching_days = list(TeachingDay.objects.filter(is_teaching=True).order_by('weekday'))
+        
+        placed_total = 0
+
+        for sec_idx, sec in enumerate(sections):
+            lesson_periods = list(Period.objects.filter(shift=sec.shift, kind=PeriodKind.LESSON, is_active=True).order_by('order'))
+            asgns = list(SubjectTeacherAssignment.objects.filter(section=sec, is_active=True).select_related('subject', 'staff'))
+            if not asgns or not lesson_periods:
+                continue
+
+            asgn_idx = 0
+            max_entries = len(teaching_days) * len(lesson_periods) if sec_idx == 0 else 15
+            sec_placed = 0
+
+            for td in teaching_days:
+                for period in lesson_periods:
+                    if sec_placed >= max_entries:
+                        break
+
+                    for offset in range(len(asgns)):
+                        candidate_asgn = asgns[(asgn_idx + offset) % len(asgns)]
+                        try:
+                            place_entry(
+                                section=sec,
+                                weekday=td.weekday,
+                                period=period,
+                                subject=candidate_asgn.subject,
+                                actor=admin_user
+                            )
+                            asgn_idx = (asgn_idx + offset + 1) % len(asgns)
+                            sec_placed += 1
+                            placed_total += 1
+                            break
+                        except Exception:
+                            continue
+
+                if sec_placed >= max_entries:
+                    break
+
+        total_entries = TimetableEntry.objects.filter(academic_year=current_year, is_active=True).count()
+        sample_comp = get_section_completeness(sections[0]) if sections else {}
+
+        self.stdout.write(self.style.SUCCESS(
+            f"\nTimetable demo seeding completed successfully!\n"
+            f" - Teaching Days: 6 (Mon-Sat)\n"
+            f" - Total Weekly Loads Configured: {loads_count}\n"
+            f" - Placed Timetable Entries: {total_entries}\n"
+            f" - Sample Section '{sections[0].name if sections else 'N/A'}' Completeness: {sample_comp.get('completed_periods', 0)}/{sample_comp.get('target_periods', 0)} ({sample_comp.get('percentage', 0)}%)"
+        ))
+
 

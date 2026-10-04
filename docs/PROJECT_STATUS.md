@@ -10,7 +10,7 @@
 
 ## 1. EXECUTIVE SUMMARY
 
-This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 2 In Progress (Stage 1 Complete: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping)**.
+This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 2 In Progress (Stage 1 Complete: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Complete: The Timetable)**.
 
 ### What exists and works today
 
@@ -20,15 +20,16 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Student documents and photos: private off-web-root storage, file-type verification, EXIF stripping, per-student limits
 - Yearly promotion engine (Stage 5): eligibility calculation with exclusion reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option (`--promotion-demo`)
 - Staff management & teacher assignments (Phase 2 Stage 1): Shifts (Morning/Afternoon) on sections, complete staff model covering teaching, administrative and support staff, atomic staff numbers (`STF-{year}-{seq:04d}`), audited lifecycle with cascade on `LEFT`, safe login creation with single-show temporary passwords, class and subject teacher assignments with replacement logic and primary-school bulk helper, copy assignments workflow, teacher student scoping in `students_visible_to` with multi-role union, field allowlists with `has_medical_alert`, IDOR protection, role-restricted UI with HTMX, staff CSV export, and demo seed `--staff-demo`
+- Timetable management (Phase 2 Stage 2): `TeachingDay`, `Period` (LESSON/BREAK), `SubjectWeeklyLoad`, and `TimetableEntry` with GiST exclusion constraints on PostgreSQL range types preventing section overlap and teacher double-booking across shifts, immutable `timerange` function, setup services with checklist selector, entry placement with deterministic row-level locks on section and teacher, cross-app listener registries in staff and academics, full interactive UI with HTMX cell placement modal, print views, teacher schedules in `Africa/Mogadishu` timezone, workload dashboard, formula-injection-safe CSV exports, `--timetable-demo` seed command, and constant-query performance tests
 - Append-only audit logging at both Django and PostgreSQL trigger levels
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **198 automated tests, all passing** (verified below)
+- **233 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
-- Phase 2 Stages 2–4: Timetabling and periods, daily attendance tracking (students and staff)
+- Phase 2 Stages 3–4: Daily student attendance (by class teacher), staff attendance
 - Phases 3–6: Exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
 
 ---
@@ -163,11 +164,26 @@ cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hard
 | Teacher Field Allowlists & Medical Flag | **VERIFIED** | Conceals medical notes, internal notes, national ID numbers, and documents; exposes boolean `has_medical_alert`; test `test_teacher_field_allowlist_and_sensitive_exclusion` passes |
 | Demo Seeding (`--staff-demo`) & Constant Query Benchmarks | **VERIFIED** | `seed_data --staff-demo` creates ~60 staff members (including ~44 teachers), user logins, and assignments; constant query counts verified for directory, assignments, workload, and scoping; tests in `test_performance.py` pass |
 
-### 3H. NOT YET BUILT
+### 3H. Timetable Management (Phase 2 Stage 2)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Mathematical clash prevention with GiST constraints | **VERIFIED** | PostgreSQL GiST exclusion constraints (`exclude_section_time_overlap`, `exclude_teacher_time_overlap`) on section and teacher overlapping time ranges across shifts; immutable `timerange` function in migration `0001_initial`; tests in `test_timetable_models.py` pass |
+| Period definition & sequential non-overlap | **VERIFIED** | `Period` model (LESSON/BREAK); exclusion constraint on `(shift, timerange(start_time, end_time, '[)'))`; bound checks against shift times; tests in `test_timetable_models.py` pass |
+| Setup services & 6-step readiness checklist | **VERIFIED** | `update_teaching_days()`, `create_period()`, `generate_period_template()`, `set_subject_weekly_load()`; `get_setup_checklist()` selector tracks live status across 6 steps; tests in `test_timetable_setup.py` pass |
+| Atomic entry placement under deterministic row locks | **VERIFIED** | `place_entry()` acquires pessimistic locks on `section` then `staff` in sorted UUID order; verifies teacher assignment, shift match, non-overlap, and load targets; tested with concurrent threads; test `test_concurrent_placements_yield_exactly_one_success` passes |
+| Cross-app listener registries | **VERIFIED** | `register_subject_assignment_listener()`, `register_staff_change_blocker()`, `register_teacher_today_schedule_provider()`, and `_ARCHIVE_BLOCKERS` with `prepend=True`; decoupling `apps/timetable` from `apps/staff` and `apps/academics`; tests in `test_timetable_registries.py` pass |
+| East Africa Time (`Africa/Mogadishu`) today schedule | **VERIFIED** | `get_teacher_today_schedule()` computes weekday and active lessons in local Somali timezone; surfaced on staff "My classes" and timetable dashboard; tests in `test_timetable_entries.py` pass |
+| Two-phase copy timetable from previous year | **VERIFIED** | `copy_timetable_from_previous_year()` preview and confirmed bulk copy; section matching on `(grade_level, name, shift)`; checks active status and free slots; never overwrites; tests in `test_timetable_entries.py` pass |
+| Interactive UI & HTMX placement modal | **VERIFIED** | `SectionListView`, `SectionDetailView`, `SectionCellModalView` (evaluating teacher availability and clash reasons), `SectionPrintView`, `TeacherWorkloadView`, `AttentionListView`; tests in `test_timetable_ui.py` pass |
+| Teacher self-service & IDOR protection | **VERIFIED** | `TeacherMyTimetableView` (`/timetable/my/`); teachers can view own timetable and assigned section; attempts to access other teachers or unassigned sections return 403 and log `AuthEvent`; tests in `test_timetable_ui.py` pass |
+| Formula-injection-safe CSV exports | **VERIFIED** | Section and teacher CSV exports prefix formula triggers (`=`, `+`, `-`, `@`) with `'`; audited with `AuditEvent`; tests in `test_timetable_ui.py` pass |
+| Demo seed (`--timetable-demo`) & constant query benchmarks | **VERIFIED** | `seed_data --timetable-demo` seeds 6 teaching days, standard templates, 88 weekly loads, and 681 placed entries; constant query counts verified for grid, timetable, today schedule, completeness, and workload; tests in `test_performance.py` pass |
+
+### 3I. NOT YET BUILT
 
 | Capability | Planned Phase | Status |
 |:---|:---|:---|
-| Timetable & periods | Phase 2 Stage 2 | **PLANNED** |
 | Student daily attendance by class teacher | Phase 2 Stage 3 | **PLANNED** |
 | Staff attendance & Phase 2 closure | Phase 2 Stage 4 | **PLANNED** |
 | Exams, grading, report cards | Phase 3 | **MISSING** |
@@ -183,9 +199,9 @@ Six roles are defined in `apps/accounts/permissions.py`:
 
 | Role Code | Display Name | Wildcard | Key Permissions |
 |:---|:---|:---|:---|
-| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `staff.create_login`, `change_staff_roles`, `rehire_staff`, `archive_staff`, `rollback_promotion`, unmasked national ID) |
-| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `staff.view`, `staff.manage`, `staff.export`, `assignments.view`, `assignments.manage`, `shifts.manage`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` (National ID masked) |
-| `TEACHER` | Teacher | No | `view_dashboard`, `staff.view_own`, `view_assigned_classes`, `grade_students`, `view_student_profiles` |
+| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `staff.create_login`, `change_staff_roles`, `rehire_staff`, `archive_staff`, `rollback_promotion`, `timetable.manage`, `timetable.configure`, unmasked national ID) |
+| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `staff.view`, `staff.manage`, `staff.export`, `assignments.view`, `assignments.manage`, `shifts.manage`, `timetable.view`, `timetable.manage`, `timetable.configure`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` (National ID masked) |
+| `TEACHER` | Teacher | No | `view_dashboard`, `staff.view_own`, `view_assigned_classes`, `timetable.view_own`, `grade_students`, `view_student_profiles` |
 | `ACCOUNTANT` | Accountant | No | `view_dashboard`, `manage_fees`, `view_financial_reports`, `issue_receipts` |
 | `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments`, `view_promotion_history` |
 | `PARENT` | Parent / Guardian | No | `view_dashboard`, `view_child_records`, `view_child_attendance`, `pay_fees` |
@@ -217,11 +233,12 @@ Six roles are defined in `apps/accounts/permissions.py`:
 | `academics` | `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `GradeLevelSubject` | `apps/academics/models.py` |
 | `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionDraft`, `PromotionDraftItem`, `PromotionRun`, `PromotionRunItem` | `apps/students/models.py` |
 | `staff` | `Position`, `StaffCounter`, `StaffMember`, `StaffStatusChange`, `ClassTeacherAssignment`, `SubjectTeacherAssignment` | `apps/staff/models.py` |
+| `timetable` | `TeachingDay`, `Period`, `PeriodKind` (enum), `SubjectWeeklyLoad`, `TimetableEntry` | `apps/timetable/models.py` |
 
 ### Key Schema Facts
 
 - **All domain models** (except counters, `AuditEvent`, `AuthEvent`, `StaffStatusChange`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
-- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`, `Position`, `StaffMember`, `ClassTeacherAssignment`, `SubjectTeacherAssignment`.
+- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`, `Position`, `StaffMember`, `ClassTeacherAssignment`, `SubjectTeacherAssignment`, `Period`, `SubjectWeeklyLoad`, `TimetableEntry`.
 - **Database constraints** (enforced at PostgreSQL level):
   - `unique_current_academic_year`: Only one academic year can have `is_current=True`
   - `prevent_academic_year_overlap`: Date-range exclusion constraint on `AcademicYear`
@@ -232,6 +249,14 @@ Six roles are defined in `apps/accounts/permissions.py`:
   - `unique_open_draft_per_pair`: One OPEN promotion draft per (source_year, target_year)
   - `unique_draft_student`: Unique constraint per (draft, student)
   - `unique_active_promotion_run_per_pair`: One non-rolled-back promotion per year pair
+  - `unique_run_student`: Unique constraint per (run, student)
+  - `unique_active_class_teacher_per_section`: Partial unique index ensuring at most one active class teacher per section
+  - `unique_active_subject_teacher_per_section_subject`: Partial unique index ensuring at most one active teacher per section-subject pair
+  - `unique_staff_member_user`: Partial unique index ensuring at most one StaffMember linked to a User account
+  - `unique_staff_number`: Unique constraint on staff_number
+  - `exclude_period_time_overlap`: GiST exclusion constraint preventing period overlaps within a shift
+  - `exclude_section_time_overlap`: GiST exclusion constraint preventing section lesson overlap
+  - `exclude_teacher_time_overlap`: GiST exclusion constraint preventing teacher double-booking across sections and shifts
   - `unique_run_student`: Unique constraint per (run, student)
   - `unique_active_class_teacher_per_section`: Partial unique index ensuring at most one active class teacher per section
   - `unique_active_subject_teacher_per_section_subject`: Partial unique index ensuring at most one active teacher per section-subject pair
@@ -676,8 +701,9 @@ pytest-cov==5.0.0
 | `academics` | `/academics/` | 21 (hub + CRUD for years, terms, grades, shifts, sections, subjects + set-current + copy-sections) |
 | `students` | `/students/` | 23 (directory, wizard, overrides, CSV, roster, profile, status, parent-account, document CRUD, photo, promotion draft/run/items/rollback/CSV) |
 | `staff` | `/staff/` | 18 (directory, create, profile, edit, status, photo upload/serve, login management, CSV export, assignments grid, assign CTA/STA/all-subjects, end assignment, copy assignments preview/confirm, my-classes, my-profile) |
+| `timetable` | `/timetable/` | 20 (home, teaching-days, periods, period-generator, weekly-loads, sections, section-detail, print, cell-modal, place, move, remove, clear, copy, section-csv, teacher-detail, teacher-csv, workload, my-timetable, attention) |
 | `admin` | `/admin/` | Django admin |
-| **Total** | | **67+** user-facing routes |
+| **Total** | | **87+** user-facing routes |
 
 ### E. Environment Variables
 

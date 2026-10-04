@@ -283,3 +283,59 @@ In a development environment (`DEBUG=True`), run the staff demo seeder to set up
 .\.venv\Scripts\python.exe manage.py seed_data --staff-demo
 ```
 Then log in as System Administrator (`admin@school.com` / `Password123!`) or Head Teacher (`headteacher@school.com` / `Password123!`) and navigate to `/staff/` or `/staff/assignments/`.
+
+---
+
+## 10. Timetable Management (Phase 2 Stage 2)
+
+The Timetable module schedules weekly lesson periods across multiple shifts with automated clash prevention, teaching load tracking, and self-service teacher schedules.
+
+### 10.1 Mathematical Clash Guarantees & GiST Exclusion Constraints
+- **Section Overlap Prevention**: Enforced at the PostgreSQL database level using a `BtreeGistExtension` GiST exclusion constraint (`exclude_section_time_overlap`):
+  ```sql
+  EXCLUDE USING gist (
+      section_id WITH =,
+      weekday WITH =,
+      timerange(start_time, end_time, '[)') WITH &&
+  ) WHERE (is_active = true)
+  ```
+  Guarantees no section can be double-booked in overlapping time intervals on the same day.
+- **Teacher Double-Booking Prevention Across Shifts**: Enforced by a second GiST exclusion constraint (`exclude_teacher_time_overlap`):
+  ```sql
+  EXCLUDE USING gist (
+      staff_id WITH =,
+      academic_year_id WITH =,
+      weekday WITH =,
+      timerange(start_time, end_time, '[)') WITH &&
+  ) WHERE (is_active = true)
+  ```
+  Guarantees a teacher who works across both shifts (Morning and Afternoon) can never be placed into overlapping time slots across different sections or shifts.
+- **Immutable TimeRange Function**: Implemented in PostgreSQL migration `0001_initial` as `timerange(time, time, text)` to construct immutable `tsrange` intervals for indexing.
+- **Concurrency & Deterministic Locking**: Placement and moves acquire pessimistic row-level locks (`select_for_update`) in sorted UUID order: `section` first, then `staff`. This guarantees zero deadlocks under heavy concurrent scheduling.
+
+### 10.2 Master Setup & Readiness Checklist
+- **Step 1: Teaching Days**: Configure school teaching days (e.g., Monday through Saturday). Validates that active entries exist before allowing day deactivation.
+- **Step 2: Shift Operating Times**: Configured in Academics Setup. Shift bounds are protected against narrowing if existing periods lie outside.
+- **Step 3: Shift Periods**: Lessons and breaks defined sequentially per shift. Periods are constrained against overlap within the shift.
+- **Step 4: Period Generator**: Automatically calculates and establishes periods for a shift (e.g., 6 lessons of 45 minutes with a 30-minute break after lesson 3) with interactive preview.
+- **Step 5: Subject Weekly Loads**: Target periods per week configured per grade level and curriculum subject.
+- **Step 6: Teacher Assignments & Timetables**: Readiness dashboard reports real-time completion status across all 6 steps.
+
+### 10.3 Interactive Section Grids & HTMX Modals
+- **Master Weekly Grid**: Days on the horizontal axis and ordered periods on the vertical axis, with break intervals visually spanning across all days.
+- **Live Cell Modal**: Clicking an empty lesson cell opens an HTMX modal evaluating real-time availability of assigned teachers for every curriculum subject. Clashing reasons (e.g., *"Busy teaching English in section 2-B (08:15-09:00)"*) or inactive status are clearly flagged.
+- **Curriculum Completeness**: Real-time progress bar and subject breakdown tracking scheduled periods versus weekly target loads.
+- **Two-Phase Copy from Previous Year**: Matches sections on `(grade_level, name, shift)` and previews copyable vs skipped entries before atomic bulk copy.
+- **CSV & Print Views**: Single-click clean printable view and formula-injection-sanitized CSV exports audited with `AuditEvent`.
+
+### 10.4 Teacher Schedules & Timezone
+- **East Africa Time (`Africa/Mogadishu`)**: "Today's Lessons" cards in both the Staff and Timetable portals compute the current weekday in Somali standard time.
+- **Teacher Workload Overview**: Central dashboard summarizing weekly teaching loads across shifts to balance faculty capacity.
+- **Self-Service "My Timetable"**: Teachers view their personal schedule across all shifts and sections without permission to edit or view other teachers' timetables (IDOR protection).
+
+### 10.5 Trying It with the Demo Seed Data
+In a development environment (`DEBUG=True`), run the timetable demo seeder:
+```bash
+.\.venv\Scripts\python.exe manage.py seed_data --timetable-demo
+```
+This configures 6 teaching days, standard period templates across shifts, 88 subject weekly targets, and over 680 placed lesson entries. Navigate to `/timetable/` to explore.

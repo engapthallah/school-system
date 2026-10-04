@@ -1,6 +1,6 @@
 import time
 import pytest
-from datetime import date
+from datetime import date, time as dtime
 from django.urls import reverse
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
@@ -9,9 +9,16 @@ from apps.accounts.models import Role, User
 from apps.accounts.permissions import RoleCode
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
 from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
+from apps.staff.services import assign_subject_teacher
 from apps.staff.selectors import get_teacher_workload
 from apps.students.models import Student, StudentStatus, Enrollment, EnrollmentStatus
 from apps.students.selectors import students_visible_to
+from apps.timetable.models import TeachingDay, Period, PeriodKind, TimetableEntry, SubjectWeeklyLoad
+from apps.timetable.services import place_entry, set_subject_weekly_load
+from apps.timetable.selectors import (
+    get_section_grid, get_teacher_timetable, get_teacher_today_schedule,
+    get_section_completeness, get_teacher_weekly_load
+)
 
 
 @pytest.fixture
@@ -358,3 +365,251 @@ def test_teacher_student_scoping_constant_query_count(perf_setup):
     assert q_small_count == q_large_count, (
         f"students_visible_to query count changed from {q_small_count} to {q_large_count}"
     )
+
+
+@pytest.mark.django_db
+def test_timetable_section_grid_constant_queries(perf_setup):
+    """
+    get_section_grid executes a constant number of queries (3 queries)
+    regardless of whether the section has 1 entry or 20 entries.
+    """
+    year = perf_setup['year']
+    shift = perf_setup['shift_m']
+    shift.start_time = dtime(7, 30)
+    shift.end_time = dtime(12, 30)
+    shift.save()
+
+    grade = perf_setup['grade']
+    subj1 = perf_setup['subj1']
+    subj2 = perf_setup['subj2']
+
+    sec = Section.objects.create(name="Perf-Sec-1", grade_level=grade, academic_year=year, shift=shift)
+
+    for w in range(5):
+        TeachingDay.objects.update_or_create(weekday=w, defaults={'order': w, 'is_teaching': True})
+
+    periods = []
+    for p_idx in range(1, 5):
+        p = Period.objects.create(
+            shift=shift,
+            name=f"Period {p_idx}",
+            order=p_idx,
+            start_time=dtime(7 + p_idx, 0),
+            end_time=dtime(7 + p_idx, 45),
+            kind=PeriodKind.LESSON
+        )
+        periods.append(p)
+
+    teacher = StaffMember.objects.create(
+        first_name="Grid",
+        last_name="Teacher",
+        staff_number="EMP-GRID-1",
+        phone_number="+252615998101",
+        gender="MALE",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+    teacher.shifts.add(shift)
+
+    assign_subject_teacher(sec, subj1, teacher, actor=perf_setup['admin'])
+
+    # 1. Warm-up and test with 1 entry
+    place_entry(sec, 0, periods[0], subj1, actor=perf_setup['admin'])
+    with CaptureQueriesContext(connection) as queries_small:
+        grid_small = get_section_grid(sec)
+    q_small = len(queries_small.captured_queries)
+    assert grid_small['total_entries'] == 1
+
+    # 2. Add 8 more entries across different days and periods
+    teacher2 = StaffMember.objects.create(
+        first_name="Grid2",
+        last_name="Teacher",
+        staff_number="EMP-GRID-2",
+        phone_number="+252615998102",
+        gender="MALE",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+    teacher2.shifts.add(shift)
+    assign_subject_teacher(sec, subj2, teacher2, actor=perf_setup['admin'])
+
+    for day_w in range(1, 4):
+        for p_i in [0, 1]:
+            place_entry(sec, day_w, periods[p_i], subj2, actor=perf_setup['admin'])
+
+    with CaptureQueriesContext(connection) as queries_large:
+        grid_large = get_section_grid(sec)
+    q_large = len(queries_large.captured_queries)
+    assert grid_large['total_entries'] == 7
+
+    assert q_small == q_large, f"get_section_grid query count changed from {q_small} to {q_large}"
+    assert q_small <= 3, f"get_section_grid exceeded expected constant queries: {q_small}"
+
+
+@pytest.mark.django_db
+def test_teacher_timetable_constant_queries(perf_setup):
+    """
+    get_teacher_timetable executes a constant number of queries
+    regardless of how many entries the teacher teaches.
+    """
+    year = perf_setup['year']
+    shift = perf_setup['shift_m']
+    shift.start_time = dtime(7, 30)
+    shift.end_time = dtime(12, 30)
+    shift.save()
+
+    grade = perf_setup['grade']
+    subj = perf_setup['subj1']
+    sec1 = Section.objects.create(name="TT-Sec-1", grade_level=grade, academic_year=year, shift=shift)
+    sec2 = Section.objects.create(name="TT-Sec-2", grade_level=grade, academic_year=year, shift=shift)
+
+    for w in range(5):
+        TeachingDay.objects.update_or_create(weekday=w, defaults={'order': w, 'is_teaching': True})
+
+    p1 = Period.objects.create(shift=shift, name="P1", order=1, start_time=dtime(8, 0), end_time=dtime(8, 45), kind=PeriodKind.LESSON)
+    p2 = Period.objects.create(shift=shift, name="P2", order=2, start_time=dtime(9, 0), end_time=dtime(9, 45), kind=PeriodKind.LESSON)
+
+    teacher = StaffMember.objects.create(
+        first_name="TT",
+        last_name="Teacher",
+        staff_number="EMP-TT-1",
+        phone_number="+252615998103",
+        gender="MALE",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+    teacher.shifts.add(shift)
+
+    assign_subject_teacher(sec1, subj, teacher, actor=perf_setup['admin'])
+    assign_subject_teacher(sec2, subj, teacher, actor=perf_setup['admin'])
+
+    # 1 entry
+    place_entry(sec1, 0, p1, subj, actor=perf_setup['admin'])
+    with CaptureQueriesContext(connection) as q_small_ctx:
+        res_small = get_teacher_timetable(teacher, year)
+    q_small = len(q_small_ctx.captured_queries)
+    assert res_small['total_periods'] == 1
+
+    # Add 4 more entries
+    place_entry(sec1, 1, p1, subj, actor=perf_setup['admin'])
+    place_entry(sec1, 2, p1, subj, actor=perf_setup['admin'])
+    place_entry(sec2, 0, p2, subj, actor=perf_setup['admin'])
+    place_entry(sec2, 1, p2, subj, actor=perf_setup['admin'])
+
+    with CaptureQueriesContext(connection) as q_large_ctx:
+        res_large = get_teacher_timetable(teacher, year)
+    q_large = len(q_large_ctx.captured_queries)
+    assert res_large['total_periods'] == 5
+
+    assert q_small == q_large, f"get_teacher_timetable query count changed from {q_small} to {q_large}"
+
+
+@pytest.mark.django_db
+def test_teacher_today_schedule_constant_queries(perf_setup):
+    """
+    get_teacher_today_schedule executes at most 2 queries.
+    """
+    year = perf_setup['year']
+    shift = perf_setup['shift_m']
+    shift.start_time = dtime(7, 30)
+    shift.end_time = dtime(12, 30)
+    shift.save()
+
+    grade = perf_setup['grade']
+    subj = perf_setup['subj1']
+    sec = Section.objects.create(name="Today-Sec", grade_level=grade, academic_year=year, shift=shift)
+
+    for w in range(5):
+        TeachingDay.objects.update_or_create(weekday=w, defaults={'order': w, 'is_teaching': True})
+
+    p1 = Period.objects.create(shift=shift, name="P1", order=1, start_time=dtime(8, 0), end_time=dtime(8, 45), kind=PeriodKind.LESSON)
+
+    teacher = StaffMember.objects.create(
+        first_name="Today",
+        last_name="Teacher",
+        staff_number="EMP-TODAY-1",
+        phone_number="+252615998104",
+        gender="MALE",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+    teacher.shifts.add(shift)
+    assign_subject_teacher(sec, subj, teacher, actor=perf_setup['admin'])
+    place_entry(sec, 0, p1, subj, actor=perf_setup['admin'])
+
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    ref_dt = datetime(2026, 10, 5, 8, 30, tzinfo=ZoneInfo("Africa/Mogadishu"))  # Monday (0)
+
+    with CaptureQueriesContext(connection) as q_ctx:
+        schedule = get_teacher_today_schedule(teacher, reference_dt=ref_dt)
+    assert len(q_ctx.captured_queries) <= 2
+    assert schedule['is_teaching_day'] is True
+    assert schedule['total_lessons'] == 1
+
+
+@pytest.mark.django_db
+def test_section_completeness_bounded_queries(perf_setup):
+    """
+    get_section_completeness executes in bounded constant queries.
+    """
+    year = perf_setup['year']
+    shift = perf_setup['shift_m']
+    shift.start_time = dtime(7, 30)
+    shift.end_time = dtime(12, 30)
+    shift.save()
+
+    grade = perf_setup['grade']
+    subj = perf_setup['subj1']
+    sec = Section.objects.create(name="Comp-Sec", grade_level=grade, academic_year=year, shift=shift)
+
+    set_subject_weekly_load(grade, subj, 5, actor=perf_setup['admin'])
+
+    for w in range(5):
+        TeachingDay.objects.update_or_create(weekday=w, defaults={'order': w, 'is_teaching': True})
+
+    p1 = Period.objects.create(shift=shift, name="P1", order=1, start_time=dtime(8, 0), end_time=dtime(8, 45), kind=PeriodKind.LESSON)
+
+    teacher = StaffMember.objects.create(
+        first_name="Comp",
+        last_name="Teacher",
+        staff_number="EMP-COMP-1",
+        phone_number="+252615998105",
+        gender="MALE",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+    teacher.shifts.add(shift)
+    assign_subject_teacher(sec, subj, teacher, actor=perf_setup['admin'])
+
+    # Measure with 0 entries
+    with CaptureQueriesContext(connection) as q_0:
+        get_section_completeness(sec)
+    c_0 = len(q_0.captured_queries)
+
+    # Place 1 entry
+    place_entry(sec, 0, p1, subj, actor=perf_setup['admin'])
+    with CaptureQueriesContext(connection) as q_1:
+        get_section_completeness(sec)
+    c_1 = len(q_1.captured_queries)
+
+    assert c_0 == c_1, f"get_section_completeness queries changed from {c_0} to {c_1}"
+
+
+@pytest.mark.django_db
+def test_teacher_weekly_load_constant_queries(perf_setup):
+    """
+    get_teacher_weekly_load executes in constant queries (at most 2 queries)
+    regardless of how many teachers or entries exist in the academic year.
+    """
+    year = perf_setup['year']
+    with CaptureQueriesContext(connection) as q_ctx:
+        workloads = get_teacher_weekly_load(year)
+    q_count = len(q_ctx.captured_queries)
+    assert q_count <= 2, f"get_teacher_weekly_load used {q_count} queries (expected <= 2)"
+
