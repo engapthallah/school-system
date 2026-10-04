@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}Weekly Subject Loads - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+    <span>/</span>
+    <a href="{% url 'timetable:home' %}" class="hover:underline text-slate-600 dark:text-slate-300">Timetable</a>
+    <span>/</span>
+    <span class="text-indigo-600 dark:text-indigo-400">Weekly Loads</span>
+  </nav>
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Subject Weekly Loads</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Configure the required number of lesson periods per week for each subject by grade level for {{ current_year.name|default:"the academic year" }}.
+      </p>
+    </div>
+    <a href="{% url 'timetable:home' %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition">
+      &larr; Back to Timetable Hub
+    </a>
+  </div>
+
+  <!-- Grade Filter Pills -->
+  <div class="flex flex-wrap gap-2">
+    {% for g in grades %}
+    <a href="?grade={{ g.id }}" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition {% if selected_grade and selected_grade.id == g.id %}bg-indigo-600 text-white shadow-sm{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+      {{ g.name }}
+    </a>
+    {% empty %}
+    <p class="text-xs text-slate-400">No active grades found. Create grade levels first.</p>
+    {% endfor %}
+  </div>
+
+  {% if selected_grade %}
+  <!-- Weekly Loads Form Card -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl shadow border border-slate-200 dark:border-slate-700 p-6">
+    <form method="post" action="{% url 'timetable:weekly_loads' %}" class="space-y-6">
+      {% csrf_token %}
+      <input type="hidden" name="grade_id" value="{{ selected_grade.id }}">
+
+      <div class="flex items-center justify-between border-b border-slate-700 pb-3">
+        <div>
+          <h2 class="text-sm font-bold text-white">{{ selected_grade.name }} Subject Allocation</h2>
+          <p class="text-xs text-slate-400">Set weekly period target for each curriculum subject.</p>
+        </div>
+        <span class="text-xs text-slate-400 font-mono">{{ subject_rows|length }} subject{{ subject_rows|length|pluralize }}</span>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead>
+            <tr class="border-b border-slate-700 bg-slate-900/40 text-slate-400 font-semibold uppercase tracking-wider">
+              <th class="p-3">Subject Code</th>
+              <th class="p-3">Subject Name</th>
+              <th class="p-3">Department</th>
+              <th class="p-3 w-48">Periods / Week</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-700/50">
+            {% for row in subject_rows %}
+            <tr class="hover:bg-slate-750 transition">
+              <td class="p-3 font-mono font-bold text-indigo-400">{{ row.subject.code }}</td>
+              <td class="p-3 font-semibold text-white">{{ row.subject.name }}</td>
+              <td class="p-3 text-slate-400">{{ row.subject.department|default:"General" }}</td>
+              <td class="p-3">
+                <input type="number" name="load_{{ row.subject.id }}" value="{{ row.periods_per_week }}" min="0" max="40" class="w-24 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono text-center focus:outline-none focus:border-indigo-500">
+              </td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="4" class="p-8 text-center text-slate-400">
+                No subjects assigned to {{ selected_grade.name }}. Configure Grade Subjects in Academics first.
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-700">
+        <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+          Save Weekly Loads
+        </button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+
+{% block title %}Periods Setup - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6" x-data="{ addModalOpen: false, editModalOpen: false, editPeriod: {} }">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+    <span>/</span>
+    <a href="{% url 'timetable:home' %}" class="hover:underline text-slate-600 dark:text-slate-300">Timetable</a>
+    <span>/</span>
+    <span class="text-indigo-600 dark:text-indigo-400">Periods</span>
+  </nav>
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Shift Periods Management</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Define lesson slots and break intervals within each shift's operating hours.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'timetable:period_generator' %}{% if current_shift %}?shift={{ current_shift.id }}{% endif %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        Quick Generator
+      </a>
+      {% if current_shift %}
+      <button @click="addModalOpen = true" class="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        Add Period
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Shift Selection Tabs -->
+  <div class="flex border-b border-slate-700 space-x-2">
+    {% for s in shifts %}
+    <a href="?shift={{ s.id }}" class="py-2.5 px-4 text-xs font-semibold border-b-2 transition {% if current_shift and current_shift.id == s.id %}border-indigo-500 text-indigo-400 bg-indigo-500/10 rounded-t-lg{% else %}border-transparent text-slate-400 hover:text-slate-300 hover:border-slate-600{% endif %}">
+      {{ s.name }} ({{ s.start_time|time:"H:i" }} - {{ s.end_time|time:"H:i" }})
+    </a>
+    {% empty %}
+    <span class="text-xs text-slate-500 py-2">No active shifts defined. Configure shifts in Academics Setup first.</span>
+    {% endfor %}
+  </div>
+
+  {% if current_shift %}
+  <!-- Periods Table Card -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl shadow border border-slate-200 dark:border-slate-700 overflow-hidden">
+    <div class="p-4 border-b border-slate-700 flex justify-between items-center">
+      <div>
+        <h2 class="text-sm font-bold text-white">{{ current_shift.name }} Periods Schedule</h2>
+        <p class="text-xs text-slate-400">Hours: {{ current_shift.start_time|time:"H:i" }} to {{ current_shift.end_time|time:"H:i" }}</p>
+      </div>
+      <span class="text-xs font-mono text-slate-400">{{ periods|length }} period{{ periods|length|pluralize }}</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs">
+        <thead>
+          <tr class="border-b border-slate-700/80 bg-slate-900/50 text-slate-400 font-semibold uppercase tracking-wider">
+            <th class="p-3.5">Order</th>
+            <th class="p-3.5">Name</th>
+            <th class="p-3.5">Type</th>
+            <th class="p-3.5">Start Time</th>
+            <th class="p-3.5">End Time</th>
+            <th class="p-3.5">Duration</th>
+            <th class="p-3.5 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-700/50">
+          {% for p in periods %}
+          <tr class="hover:bg-slate-750 transition {% if p.kind == 'break' %}bg-amber-500/5{% endif %}">
+            <td class="p-3.5 font-mono font-bold text-slate-300">#{{ p.order }}</td>
+            <td class="p-3.5 font-semibold text-white">
+              {{ p.name }}
+            </td>
+            <td class="p-3.5">
+              {% if p.kind == 'lesson' %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                Lesson
+              </span>
+              {% else %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                Break
+              </span>
+              {% endif %}
+            </td>
+            <td class="p-3.5 font-mono text-slate-300">{{ p.start_time|time:"H:i" }}</td>
+            <td class="p-3.5 font-mono text-slate-300">{{ p.end_time|time:"H:i" }}</td>
+            <td class="p-3.5 text-slate-400">{{ p.duration_minutes }} min</td>
+            <td class="p-3.5 text-right space-x-2">
+              <button @click="editPeriod = { id: '{{ p.id }}', name: '{{ p.name|escapejs }}', order: {{ p.order }}, start_time: '{{ p.start_time|time:'H:i' }}', end_time: '{{ p.end_time|time:'H:i' }}', kind: '{{ p.kind }}' }; editModalOpen = true" class="text-indigo-400 hover:text-indigo-300 font-semibold">
+                Edit
+              </button>
+              <form method="post" action="{% url 'timetable:periods' %}" class="inline" onsubmit="return confirm('Are you sure you want to deactivate period {{ p.name }}?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="deactivate">
+                <input type="hidden" name="shift_id" value="{{ current_shift.id }}">
+                <input type="hidden" name="period_id" value="{{ p.id }}">
+                <button type="submit" class="text-rose-400 hover:text-rose-300 font-semibold">
+                  Deactivate
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="7" class="p-8 text-center text-slate-400">
+              No periods configured for this shift yet. Use the Quick Generator or click "Add Period".
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Add Period Modal -->
+  <div x-show="addModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" style="display: none;">
+    <div @click.away="addModalOpen = false" class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-700 pb-3">
+        <h3 class="text-sm font-bold text-white">Add Period to {{ current_shift.name }}</h3>
+        <button @click="addModalOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+
+      <form method="post" action="{% url 'timetable:periods' %}" class="space-y-4 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create">
+        <input type="hidden" name="shift_id" value="{{ current_shift.id }}">
+
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Period Name</label>
+          <input type="text" name="name" required placeholder="e.g. Period 1, Morning Break" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Order #</label>
+            <input type="number" name="order" value="{{ periods|length|add:1 }}" min="1" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Kind</label>
+            <select name="kind" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+              <option value="lesson">Lesson</option>
+              <option value="break">Break</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Start Time (HH:MM)</label>
+            <input type="time" name="start_time" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">End Time (HH:MM)</label>
+            <input type="time" name="end_time" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-700">
+          <button type="button" @click="addModalOpen = false" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold">Save Period</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Period Modal -->
+  <div x-show="editModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" style="display: none;">
+    <div @click.away="editModalOpen = false" class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-700 pb-3">
+        <h3 class="text-sm font-bold text-white">Edit Period</h3>
+        <button @click="editModalOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+
+      <form method="post" action="{% url 'timetable:periods' %}" class="space-y-4 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update">
+        <input type="hidden" name="shift_id" value="{{ current_shift.id }}">
+        <input type="hidden" name="period_id" :value="editPeriod.id">
+
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Period Name</label>
+          <input type="text" name="name" :value="editPeriod.name" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Order #</label>
+            <input type="number" name="order" :value="editPeriod.order" min="1" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Kind</label>
+            <select name="kind" :value="editPeriod.kind" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+              <option value="lesson">Lesson</option>
+              <option value="break">Break</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Start Time (HH:MM)</label>
+            <input type="time" name="start_time" :value="editPeriod.start_time" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">End Time (HH:MM)</label>
+            <input type="time" name="end_time" :value="editPeriod.end_time" required class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-700">
+          <button type="button" @click="editModalOpen = false" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold">Update Period</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

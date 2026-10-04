@@ -1,0 +1,62 @@
+<div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" id="place-modal">
+  <div class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-lg w-full shadow-2xl space-y-4">
+    <div class="flex justify-between items-center border-b border-slate-700 pb-3">
+      <div>
+        <h3 class="text-sm font-bold text-white">Schedule Lesson</h3>
+        <p class="text-xs text-slate-400">{{ weekday_name }} &bull; {{ period.name }} ({{ period.start_time|time:"H:i" }} - {{ period.end_time|time:"H:i" }})</p>
+      </div>
+      <button type="button" onclick="document.getElementById('place-modal').remove()" class="text-slate-400 hover:text-white text-lg font-bold leading-none">&times;</button>
+    </div>
+
+    <form method="post" action="{% url 'timetable:section_place' pk=section.id %}" class="space-y-4 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="weekday" value="{{ weekday }}">
+      <input type="hidden" name="period_id" value="{{ period.id }}">
+
+      <div class="space-y-2">
+        <label class="block font-semibold text-slate-300">Select Curriculum Subject</label>
+        
+        <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+          {% for opt in subject_options %}
+          {% if opt.can_place %}
+          <label class="flex items-start p-3 rounded-xl border border-slate-700 bg-slate-900/60 hover:bg-slate-900 cursor-pointer transition select-none">
+            <input type="radio" name="subject_id" value="{{ opt.subject.id }}" required class="mt-0.5 text-indigo-600 focus:ring-indigo-500 bg-slate-800 border-slate-600">
+            <div class="ml-3 flex-1">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-white">{{ opt.subject.name }}</span>
+                <span class="text-[10px] font-mono font-bold text-indigo-400">{{ opt.subject.code }}</span>
+              </div>
+              <p class="text-slate-400 text-[11px] mt-0.5 flex items-center gap-1">
+                <svg class="w-3 h-3 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                Teacher: <strong class="text-slate-300">{{ opt.teacher.full_name }}</strong>
+              </p>
+              {% if opt.warning_note %}
+              <p class="text-amber-400 text-[10px] mt-1">{{ opt.warning_note }}</p>
+              {% endif %}
+            </div>
+          </label>
+          {% else %}
+          <div class="flex items-start p-3 rounded-xl border border-slate-800 bg-slate-900/30 opacity-60">
+            <input type="radio" disabled class="mt-0.5 text-slate-600 bg-slate-800 border-slate-700">
+            <div class="ml-3 flex-1">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-slate-400">{{ opt.subject.name }}</span>
+                <span class="text-[10px] font-mono text-slate-500">{{ opt.subject.code }}</span>
+              </div>
+              <p class="text-rose-400 text-[10px] mt-0.5">{{ opt.disabled_reason }}</p>
+            </div>
+          </div>
+          {% endif %}
+          {% empty %}
+          <p class="text-slate-400 p-4 text-center">No subjects configured for this grade level.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-700">
+        <button type="button" onclick="document.getElementById('place-modal').remove()" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg">Cancel</button>
+        <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold shadow-sm transition">Place Lesson</button>
+      </div>
+    </form>
+  </div>
+</div>

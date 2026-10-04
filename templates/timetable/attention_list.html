@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}Entries Needing Attention - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+    <span>/</span>
+    <a href="{% url 'timetable:home' %}" class="hover:underline text-slate-600 dark:text-slate-300">Timetable</a>
+    <span>/</span>
+    <span class="text-indigo-600 dark:text-indigo-400">Attention Needed</span>
+  </nav>
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <div class="flex items-center gap-2">
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Entries Needing Attention</h1>
+        {% if attention_items %}
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+          {{ attention_items|length }} Issue{{ attention_items|length|pluralize }}
+        </span>
+        {% else %}
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+          All Clean
+        </span>
+        {% endif %}
+      </div>
+      <p class="text-xs text-slate-500 mt-1">
+        Timetable entries with mismatched teacher assignments, inactive teachers, or missing subject links.
+      </p>
+    </div>
+    <a href="{% url 'timetable:home' %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition">
+      &larr; Back to Timetable Hub
+    </a>
+  </div>
+
+  <!-- Attention List Card -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl shadow border border-slate-200 dark:border-slate-700 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs">
+        <thead>
+          <tr class="border-b border-slate-700/80 bg-slate-900/50 text-slate-400 font-semibold uppercase tracking-wider">
+            <th class="p-3.5">Section</th>
+            <th class="p-3.5">Subject</th>
+            <th class="p-3.5">Day & Period</th>
+            <th class="p-3.5">Assigned Teacher</th>
+            <th class="p-3.5">Issue Details</th>
+            <th class="p-3.5 text-right">Resolve</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-700/50">
+          {% for item in attention_items %}
+          <tr class="hover:bg-slate-750 transition">
+            <td class="p-3.5 font-bold text-white">
+              {{ item.section.name }}
+              <div class="text-[11px] text-slate-400 font-normal">{{ item.section.grade_level.name }}</div>
+            </td>
+            <td class="p-3.5 font-semibold text-indigo-400">
+              {{ item.subject.name }}
+              <div class="text-[11px] text-slate-500 font-mono">{{ item.subject.code }}</div>
+            </td>
+            <td class="p-3.5 text-slate-300">
+              {{ item.weekday_name }}, {{ item.period.name }}
+              <div class="text-[11px] text-slate-500 font-mono">{{ item.period.start_time|time:"H:i" }} - {{ item.period.end_time|time:"H:i" }}</div>
+            </td>
+            <td class="p-3.5">
+              <div class="font-semibold text-white">{{ item.current_teacher.full_name }}</div>
+              <div class="text-[11px] text-slate-400 font-mono">{{ item.current_teacher.employee_id }}</div>
+            </td>
+            <td class="p-3.5">
+              {% for r in item.reasons %}
+              <div class="text-amber-300 text-[11px] font-medium flex items-center gap-1.5">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                <span>{{ r }}</span>
+              </div>
+              {% endfor %}
+            </td>
+            <td class="p-3.5 text-right space-x-2">
+              <a href="{% url 'timetable:section_detail' pk=item.section.id %}" class="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold text-[11px] transition">
+                Fix in Section &rarr;
+              </a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="p-12 text-center text-slate-400">
+              <div class="flex flex-col items-center justify-center space-y-2">
+                <span class="p-3 rounded-full bg-emerald-500/10 text-emerald-400">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                </span>
+                <span class="font-bold text-white text-sm">No Timetable Issues Detected</span>
+                <span class="text-xs text-slate-400">All active timetable entries match active teacher assignments without issues.</span>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

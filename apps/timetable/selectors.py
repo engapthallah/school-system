@@ -191,11 +191,15 @@ def get_section_grid(section: Section) -> Dict[str, Any]:
     grid_rows = []
     for period in periods:
         cells = {}
+        day_cells = []
         for td in teaching_days:
-            cells[td.weekday] = entries_map.get((td.weekday, period.id))
+            entry = entries_map.get((td.weekday, period.id))
+            cells[td.weekday] = entry
+            day_cells.append({"day": td, "entry": entry})
         grid_rows.append({
             "period": period,
             "cells": cells,
+            "day_cells": day_cells,
         })
 
     return {
@@ -233,11 +237,14 @@ def get_teacher_timetable(staff: StaffMember, academic_year: Optional[AcademicYe
         if e.weekday in day_entries:
             day_entries[e.weekday].append(e)
 
+    days_with_entries = [{"day": td, "entries": day_entries[td.weekday]} for td in teaching_days]
+
     return {
         "staff": staff,
         "academic_year": academic_year,
         "teaching_days": teaching_days,
         "day_entries": day_entries,
+        "days_with_entries": days_with_entries,
         "entries": entries,
         "total_periods": len(entries),
     }

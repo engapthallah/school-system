@@ -33,6 +33,11 @@ class PermissionCode:
     ASSIGNMENTS_MANAGE = 'assignments.manage'
     SHIFTS_MANAGE = 'shifts.manage'
 
+    TIMETABLE_VIEW = 'timetable.view'
+    TIMETABLE_MANAGE = 'timetable.manage'
+    TIMETABLE_CONFIGURE = 'timetable.configure'
+    TIMETABLE_VIEW_OWN = 'timetable.view_own'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
@@ -40,10 +45,11 @@ ROLE_PERMISSIONS = {
         'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students',
         'view_promotion_history', 'manage_promotion', 'execute_promotion', 'set_current_academic_year',
         'shifts.manage', 'staff.view', 'staff.manage', 'assignments.view', 'assignments.manage', 'staff.export',
+        'timetable.view', 'timetable.manage', 'timetable.configure', 'timetable.view_own',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
-        'staff.view_own',
+        'staff.view_own', 'timetable.view_own',
     ],
     RoleCode.ACCOUNTANT: [
         'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'

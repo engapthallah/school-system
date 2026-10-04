@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}Class Sections Timetables - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+    <span>/</span>
+    <a href="{% url 'timetable:home' %}" class="hover:underline text-slate-600 dark:text-slate-300">Timetable</a>
+    <span>/</span>
+    <span class="text-indigo-600 dark:text-indigo-400">Section Grids</span>
+  </nav>
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Class Section Timetables</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Browse class section master grids, monitor completeness vs weekly targets, and schedule lessons.
+      </p>
+    </div>
+    <a href="{% url 'timetable:home' %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition">
+      &larr; Back to Timetable Hub
+    </a>
+  </div>
+
+  <!-- Filters -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl shadow border border-slate-200 dark:border-slate-700 p-4">
+    <form method="get" class="flex flex-wrap items-center gap-4 text-xs">
+      <div>
+        <label class="block font-semibold text-slate-400 mb-1">Academic Year</label>
+        <select name="academic_year" onchange="this.form.submit()" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          {% for y in academic_years %}
+          <option value="{{ y.id }}" {% if selected_year and selected_year.id == y.id %}selected{% endif %}>{{ y.name }}{% if y.is_current %} (Current){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-semibold text-slate-400 mb-1">Filter by Shift</label>
+        <select name="shift" onchange="this.form.submit()" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-indigo-500">
+          <option value="">All Shifts</option>
+          {% for s in shifts %}
+          <option value="{{ s.id }}" {% if selected_shift_id == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+  </div>
+
+  <!-- Sections Grid Cards -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    {% for row in sections_data %}
+    <div class="bg-white dark:bg-slate-800 rounded-2xl shadow border border-slate-200 dark:border-slate-700 p-5 flex flex-col justify-between space-y-4 hover:border-slate-600 transition">
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-indigo-400 font-mono">{{ row.section.grade_level.name }}</span>
+          {% if row.completeness.status == 'complete' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            Complete
+          </span>
+          {% elif row.completeness.status == 'partial' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+            Partial
+          </span>
+          {% else %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-700 text-slate-400">
+            Empty
+          </span>
+          {% endif %}
+        </div>
+
+        <h3 class="text-base font-bold text-white">{{ row.section.name }}</h3>
+        
+        <div class="text-xs text-slate-400 space-y-1">
+          <p><span class="font-medium text-slate-300">Shift:</span> {{ row.section.shift.name }} ({{ row.section.shift.start_time|time:"H:i" }} - {{ row.section.shift.end_time|time:"H:i" }})</p>
+          <p><span class="font-medium text-slate-300">Enrolled Students:</span> {{ row.section.students_count|default:"0" }}</p>
+        </div>
+      </div>
+
+      <!-- Completeness Progress Bar -->
+      <div class="space-y-1 pt-3 border-t border-slate-700">
+        <div class="flex justify-between text-xs text-slate-400 font-mono">
+          <span>Weekly Completeness</span>
+          <span class="font-semibold text-slate-200">{{ row.completeness.completed }} / {{ row.completeness.total }} ({{ row.completeness.percentage|floatformat:0 }}%)</span>
+        </div>
+        <div class="w-full bg-slate-900 rounded-full h-2 overflow-hidden">
+          <div class="h-2 rounded-full transition-all {% if row.completeness.status == 'complete' %}bg-emerald-500{% elif row.completeness.status == 'partial' %}bg-amber-500{% else %}bg-slate-700{% endif %}" style="width: {{ row.completeness.percentage }}%;"></div>
+        </div>
+      </div>
+
+      <div class="pt-2">
+        <a href="{% url 'timetable:section_detail' pk=row.section.id %}" class="block w-full py-2 text-center rounded-xl bg-slate-900/60 hover:bg-slate-700 text-indigo-400 hover:text-white font-semibold text-xs transition">
+          Open Timetable &rarr;
+        </a>
+      </div>
+    </div>
+    {% empty %}
+    <div class="col-span-3 p-12 text-center bg-white dark:bg-slate-800 rounded-2xl border border-slate-700">
+      <p class="text-slate-400 text-sm">No class sections found matching the selected filters.</p>
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}

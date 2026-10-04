@@ -74,7 +74,15 @@ def site_context(request):
             'icon': 'assignments',
         })
 
-    # 7. Teacher My classes & My profile (Teachers who have a linked staff record)
+    # 7. Timetable (Admin and Head Teacher)
+    if user_has_permission(user, 'timetable.view'):
+        nav_items.append({
+            'title': 'Timetable',
+            'url_name': 'timetable:home',
+            'icon': 'timetable',
+        })
+
+    # 8. Teacher My classes, My timetable & My profile (Teachers who have a linked staff record)
     if RoleCode.TEACHER in user_roles and not (user.is_superuser or RoleCode.ADMIN in user_roles or RoleCode.HEAD_TEACHER in user_roles):
         from apps.staff.selectors import get_staff_member_by_user
         teacher_staff = get_staff_member_by_user(user)
@@ -84,6 +92,12 @@ def site_context(request):
                 'url_name': 'staff:my_classes',
                 'icon': 'classes',
             })
+            if user_has_permission(user, 'timetable.view_own'):
+                nav_items.append({
+                    'title': 'My timetable',
+                    'url_name': 'timetable:my_timetable',
+                    'icon': 'timetable',
+                })
             nav_items.append({
                 'title': 'My profile',
                 'url_name': 'staff:my_profile',
