@@ -10,7 +10,7 @@ from apps.accounts.models import User, Role
 from apps.accounts.permissions import RoleCode, user_has_any_role
 from apps.accounts.services import create_user_account, deactivate_user
 from apps.accounts.utils import normalize_phone_number
-from apps.academics.models import Shift, Subject
+from apps.academics.models import Shift, Subject, Section, GradeLevelSubject, AcademicYear
 from apps.students.services import validate_and_process_upload
 from apps.staff.models import (
     Position, PositionCategory, StaffCounter, StaffMember, StaffStatus,
@@ -93,7 +93,8 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
     gender = data.get('gender')
     date_of_birth = data.get('date_of_birth')
     raw_phone = data.get('phone_number')
-    position_id = data.get('position_id') or getattr(data.get('position'), 'id', None)
+    raw_pos = data.get('position_id') or data.get('position')
+    position_id = raw_pos.id if hasattr(raw_pos, 'id') else raw_pos
     hire_date = data.get('hire_date') or date.today()
 
     if not first_name or not last_name:
@@ -109,7 +110,7 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
     # Position validation
     try:
         position = Position.objects.get(id=position_id, is_active=True)
-    except (Position.DoesNotExist, ValueError):
+    except (Position.DoesNotExist, ValueError, TypeError):
         raise ValidationError({'position': "A valid active position must be selected."})
 
     # Duplicate detection before saving
@@ -123,7 +124,12 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
         raise DuplicateStaffError(duplicates)
 
     # Validate shifts
-    shift_ids = data.get('shift_ids', [])
+    raw_shifts = data.get('shift_ids') or data.get('shifts') or []
+    if hasattr(raw_shifts, '__iter__') and not isinstance(raw_shifts, (str, bytes)):
+        shift_ids = [s.id if hasattr(s, 'id') else s for s in raw_shifts]
+    else:
+        shift_ids = [raw_shifts] if raw_shifts else []
+
     shifts = []
     if shift_ids:
         shifts = list(Shift.objects.filter(id__in=shift_ids, is_active=True))
@@ -131,7 +137,12 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
             raise ValidationError({'shifts': "One or more selected shifts are invalid or inactive."})
 
     # Validate specialisations
-    specialisation_ids = data.get('specialisation_ids', [])
+    raw_specs = data.get('specialisation_ids') or data.get('specialisations') or []
+    if hasattr(raw_specs, '__iter__') and not isinstance(raw_specs, (str, bytes)):
+        specialisation_ids = [s.id if hasattr(s, 'id') else s for s in raw_specs]
+    else:
+        specialisation_ids = [raw_specs] if raw_specs else []
+
     specialisations = []
     if specialisation_ids:
         specialisations = list(Subject.objects.filter(id__in=specialisation_ids, is_active=True))
@@ -589,3 +600,408 @@ def upload_staff_photo(staff, uploaded_file, actor, request=None):
         }
     )
     return staff
+
+
+@transaction.atomic
+def assign_class_teacher(section, staff, actor, start_date=None, request=None):
+    """
+    Assigns an active teaching staff member as class teacher of a section with row-level locking.
+    Replaces existing active class teacher atomically in the same transaction.
+    Enforces that staff shifts include section shift, section and year are active,
+    and a teacher can be class teacher of at most ONE active section per shift.
+    """
+    locked_sec = Section.objects.select_for_update().select_related('academic_year', 'shift').get(id=section.id)
+    locked_staff = StaffMember.objects.select_for_update().select_related('position').get(id=staff.id)
+
+    if locked_staff.status != StaffStatus.ACTIVE or locked_staff.is_archived:
+        raise ValidationError(f"Staff member {locked_staff.full_name} is not ACTIVE.")
+
+    if locked_staff.position.category != PositionCategory.TEACHING:
+        raise ValidationError(f"Staff member {locked_staff.full_name} is not in a TEACHING position.")
+
+    if not locked_staff.shifts.filter(id=locked_sec.shift_id).exists():
+        raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
+
+    if not locked_sec.is_active:
+        raise ValidationError(f"Section {locked_sec.name} is not active.")
+
+    if not locked_sec.academic_year.is_active:
+        raise ValidationError(f"Academic year {locked_sec.academic_year.name} is archived.")
+
+    # A teacher may be class teacher of at most ONE active section per shift
+    existing_other_sec = ClassTeacherAssignment.objects.filter(
+        staff=locked_staff,
+        section__shift=locked_sec.shift,
+        is_active=True
+    ).exclude(section=locked_sec).first()
+
+    if existing_other_sec:
+        raise ValidationError(
+            f"Teacher {locked_staff.full_name} is already active class teacher of {existing_other_sec.section.name} "
+            f"in the {locked_sec.shift.name} shift."
+        )
+
+    # Replacement logic: If section already has an active class teacher, end old assignment
+    old_cta = ClassTeacherAssignment.objects.filter(section=locked_sec, is_active=True).first()
+    start = start_date or date.today()
+
+    if old_cta:
+        if old_cta.staff_id == locked_staff.id:
+            return old_cta  # Already assigned to this section
+        old_cta.is_active = False
+        old_cta.end_date = start
+        old_cta.save()
+
+    new_cta = ClassTeacherAssignment.objects.create(
+        section=locked_sec,
+        staff=locked_staff,
+        start_date=start,
+        is_active=True,
+        created_by=actor
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='CLASS_TEACHER_REPLACED' if old_cta else 'CLASS_TEACHER_ASSIGNED',
+        actor=actor,
+        object_type='ClassTeacherAssignment',
+        object_id=new_cta.id,
+        metadata={
+            'section_id': str(locked_sec.id),
+            'section_name': str(locked_sec),
+            'shift_name': locked_sec.shift.name,
+            'staff_id': str(locked_staff.id),
+            'staff_name': locked_staff.full_name,
+            'old_staff_name': old_cta.staff.full_name if old_cta else None
+        }
+    )
+    return new_cta
+
+
+@transaction.atomic
+def assign_subject_teacher(section, subject, staff, actor, start_date=None, request=None):
+    """
+    Assigns an active teaching staff member to teach a subject in a section.
+    Enforces staff shifts include section shift, section & year are active,
+    and subject is taught in that section's grade level.
+    Replaces existing active subject teacher atomically.
+    """
+    locked_sec = Section.objects.select_for_update().select_related('grade_level', 'academic_year', 'shift').get(id=section.id)
+    locked_staff = StaffMember.objects.select_for_update().select_related('position').get(id=staff.id)
+
+    if locked_staff.status != StaffStatus.ACTIVE or locked_staff.is_archived:
+        raise ValidationError(f"Staff member {locked_staff.full_name} is not ACTIVE.")
+
+    if locked_staff.position.category != PositionCategory.TEACHING:
+        raise ValidationError(f"Staff member {locked_staff.full_name} is not in a TEACHING position.")
+
+    if not locked_staff.shifts.filter(id=locked_sec.shift_id).exists():
+        raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
+
+    if not locked_sec.is_active:
+        raise ValidationError(f"Section {locked_sec.name} is not active.")
+
+    if not locked_sec.academic_year.is_active:
+        raise ValidationError(f"Academic year {locked_sec.academic_year.name} is archived.")
+
+    # Subject must be taught in that section's grade level (GradeLevelSubject)
+    if not GradeLevelSubject.objects.filter(grade_level=locked_sec.grade_level, subject=subject).exists():
+        raise ValidationError(f"Subject '{subject.name}' is not taught in {locked_sec.grade_level.name}.")
+
+    start = start_date or date.today()
+    old_sta = SubjectTeacherAssignment.objects.filter(section=locked_sec, subject=subject, is_active=True).first()
+
+    if old_sta:
+        if old_sta.staff_id == locked_staff.id:
+            return old_sta
+        old_sta.is_active = False
+        old_sta.end_date = start
+        old_sta.save()
+
+    new_sta = SubjectTeacherAssignment.objects.create(
+        section=locked_sec,
+        subject=subject,
+        staff=locked_staff,
+        start_date=start,
+        is_active=True,
+        created_by=actor
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='SUBJECT_TEACHER_REPLACED' if old_sta else 'SUBJECT_TEACHER_ASSIGNED',
+        actor=actor,
+        object_type='SubjectTeacherAssignment',
+        object_id=new_sta.id,
+        metadata={
+            'section_id': str(locked_sec.id),
+            'section_name': str(locked_sec),
+            'subject_id': str(subject.id),
+            'subject_name': subject.name,
+            'staff_id': str(locked_staff.id),
+            'staff_name': locked_staff.full_name,
+            'old_staff_name': old_sta.staff.full_name if old_sta else None
+        }
+    )
+    return new_sta
+
+
+@transaction.atomic
+def assign_class_teacher_to_all_subjects(section, actor, request=None):
+    """
+    Primary-school convenience: Makes the active class teacher the subject teacher
+    of every subject in the section's grade level that does not have an active teacher yet.
+    Reports created and skipped assignments.
+    """
+    cta = ClassTeacherAssignment.objects.filter(section=section, is_active=True).select_related('staff').first()
+    if not cta:
+        raise ValidationError(f"Section '{section.name}' has no active class teacher.")
+
+    class_teacher = cta.staff
+    gl_subjects = GradeLevelSubject.objects.filter(grade_level=section.grade_level).select_related('subject')
+
+    created = []
+    skipped = []
+
+    for gls in gl_subjects:
+        has_active = SubjectTeacherAssignment.objects.filter(
+            section=section, subject=gls.subject, is_active=True
+        ).exists()
+
+        if has_active:
+            skipped.append({'subject': gls.subject.name, 'reason': 'Already has active teacher'})
+        else:
+            assign_subject_teacher(
+                section=section,
+                subject=gls.subject,
+                staff=class_teacher,
+                actor=actor,
+                request=request
+            )
+            created.append({'subject': gls.subject.name})
+
+    record_audit_event(
+        request=request,
+        event_type='CLASS_TEACHER_ASSIGNED_ALL_SUBJECTS',
+        actor=actor,
+        object_type='Section',
+        object_id=section.id,
+        metadata={
+            'section_name': str(section),
+            'class_teacher': class_teacher.full_name,
+            'created_subjects': [c['subject'] for c in created],
+            'skipped_subjects': skipped
+        }
+    )
+
+    return {'created': created, 'skipped': skipped}
+
+
+@transaction.atomic
+def end_assignment(assignment, actor, reason="", request=None):
+    """
+    Ends one assignment without replacement (is_active False, end_date today, audited).
+    """
+    assignment.is_active = False
+    assignment.end_date = date.today()
+    assignment.save()
+
+    is_class_teacher = isinstance(assignment, ClassTeacherAssignment)
+    event_type = 'CLASS_TEACHER_ASSIGNMENT_ENDED' if is_class_teacher else 'SUBJECT_TEACHER_ASSIGNMENT_ENDED'
+
+    metadata = {
+        'assignment_id': str(assignment.id),
+        'section_id': str(assignment.section_id),
+        'section_name': str(assignment.section),
+        'staff_id': str(assignment.staff_id),
+        'staff_name': assignment.staff.full_name,
+        'reason': reason
+    }
+    if not is_class_teacher:
+        metadata['subject_id'] = str(assignment.subject_id)
+        metadata['subject_name'] = assignment.subject.name
+
+    record_audit_event(
+        request=request,
+        event_type=event_type,
+        actor=actor,
+        object_type=assignment.__class__.__name__,
+        object_id=assignment.id,
+        metadata=metadata
+    )
+    return assignment
+
+
+@transaction.atomic
+def preview_and_copy_assignments(source_year_id, target_year_id, actor, confirm=False, request=None):
+    """
+    Two-phase service (preview first, then confirm) to copy assignments from source year
+    to target year by matching sections on (grade_level, name, shift).
+    Never overwrites existing target assignments. Proposes carrying only valid staff.
+    """
+    if not user_has_any_role(actor, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
+        raise PermissionDenied("Only Administrator and Head Teacher can copy assignments.")
+
+    source_year = AcademicYear.objects.get(id=source_year_id)
+    target_year = AcademicYear.objects.get(id=target_year_id)
+
+    # Map target sections by (grade_level_id, name, shift_id)
+    target_sections = {
+        (s.grade_level_id, s.name, s.shift_id): s
+        for s in Section.objects.filter(academic_year=target_year, is_active=True).select_related('grade_level', 'shift')
+    }
+
+    # Fetch source active assignments
+    source_ctas = ClassTeacherAssignment.objects.filter(
+        section__academic_year=source_year, is_active=True
+    ).select_related('section', 'staff__position', 'section__shift', 'section__grade_level')
+
+    source_stas = SubjectTeacherAssignment.objects.filter(
+        section__academic_year=source_year, is_active=True
+    ).select_related('section', 'subject', 'staff__position', 'section__shift', 'section__grade_level')
+
+    class_teacher_proposals = []
+    subject_teacher_proposals = []
+    unmapped_reasons = []
+
+    # 1. Class Teachers
+    for cta in source_ctas:
+        key = (cta.section.grade_level_id, cta.section.name, cta.section.shift_id)
+        target_sec = target_sections.get(key)
+        if not target_sec:
+            unmapped_reasons.append(
+                f"Class teacher {cta.staff.full_name} for {cta.section}: No matching section in target year."
+            )
+            continue
+
+        # Check existing assignment on target section
+        if ClassTeacherAssignment.objects.filter(section=target_sec, is_active=True).exists():
+            unmapped_reasons.append(
+                f"Section {target_sec.name} ({target_sec.grade_level.name}, {target_sec.shift.name}) already has active class teacher."
+            )
+            continue
+
+        # Validate staff
+        staff = cta.staff
+        if staff.status != StaffStatus.ACTIVE or staff.is_archived:
+            unmapped_reasons.append(f"Teacher {staff.full_name} is no longer ACTIVE.")
+            continue
+
+        if not staff.shifts.filter(id=target_sec.shift_id).exists():
+            unmapped_reasons.append(f"Teacher {staff.full_name} no longer works the {target_sec.shift.name} shift.")
+            continue
+
+        # Check if staff is already proposed or active in target year for this shift
+        already_has_shift_section = ClassTeacherAssignment.objects.filter(
+            staff=staff, section__academic_year=target_year, section__shift=target_sec.shift, is_active=True
+        ).exists()
+        already_proposed_in_shift = any(
+            p['staff_id'] == staff.id and p['shift_id'] == target_sec.shift_id for p in class_teacher_proposals
+        )
+        if already_has_shift_section or already_proposed_in_shift:
+            unmapped_reasons.append(f"Teacher {staff.full_name} is already assigned class teacher in target {target_sec.shift.name} shift.")
+            continue
+
+        class_teacher_proposals.append({
+            'source_section': str(cta.section),
+            'target_section_id': target_sec.id,
+            'target_section_name': str(target_sec),
+            'staff_id': staff.id,
+            'staff_name': staff.full_name,
+            'shift_id': target_sec.shift_id,
+            'shift_name': target_sec.shift.name,
+        })
+
+    # 2. Subject Teachers
+    for sta in source_stas:
+        key = (sta.section.grade_level_id, sta.section.name, sta.section.shift_id)
+        target_sec = target_sections.get(key)
+        if not target_sec:
+            continue
+
+        if SubjectTeacherAssignment.objects.filter(section=target_sec, subject=sta.subject, is_active=True).exists():
+            unmapped_reasons.append(
+                f"Subject {sta.subject.name} in {target_sec}: Target section already has active teacher."
+            )
+            continue
+
+        staff = sta.staff
+        if staff.status != StaffStatus.ACTIVE or staff.is_archived:
+            unmapped_reasons.append(f"Subject teacher {staff.full_name} is no longer ACTIVE.")
+            continue
+
+        if not staff.shifts.filter(id=target_sec.shift_id).exists():
+            unmapped_reasons.append(f"Subject teacher {staff.full_name} no longer works {target_sec.shift.name} shift.")
+            continue
+
+        if not GradeLevelSubject.objects.filter(grade_level=target_sec.grade_level, subject=sta.subject).exists():
+            unmapped_reasons.append(f"Subject {sta.subject.name} is no longer taught in {target_sec.grade_level.name}.")
+            continue
+
+        subject_teacher_proposals.append({
+            'source_section': str(sta.section),
+            'target_section_id': target_sec.id,
+            'target_section_name': str(target_sec),
+            'subject_id': sta.subject.id,
+            'subject_name': sta.subject.name,
+            'staff_id': staff.id,
+            'staff_name': staff.full_name,
+        })
+
+    if not confirm:
+        return {
+            'class_teacher_proposals': class_teacher_proposals,
+            'subject_teacher_proposals': subject_teacher_proposals,
+            'unmapped_reasons': unmapped_reasons
+        }
+
+    # Execute copy
+    created_ctas = 0
+    created_stas = 0
+
+    for prop in class_teacher_proposals:
+        sec = Section.objects.get(id=prop['target_section_id'])
+        stf = StaffMember.objects.get(id=prop['staff_id'])
+        ClassTeacherAssignment.objects.create(
+            section=sec,
+            staff=stf,
+            start_date=target_year.start_date,
+            is_active=True,
+            created_by=actor
+        )
+        created_ctas += 1
+
+    for prop in subject_teacher_proposals:
+        sec = Section.objects.get(id=prop['target_section_id'])
+        sbj = Subject.objects.get(id=prop['subject_id'])
+        stf = StaffMember.objects.get(id=prop['staff_id'])
+        SubjectTeacherAssignment.objects.create(
+            section=sec,
+            subject=sbj,
+            staff=stf,
+            start_date=target_year.start_date,
+            is_active=True,
+            created_by=actor
+        )
+        created_stas += 1
+
+    record_audit_event(
+        request=request,
+        event_type='ASSIGNMENTS_COPIED',
+        actor=actor,
+        object_type='AcademicYear',
+        object_id=target_year.id,
+        metadata={
+            'source_year': source_year.name,
+            'target_year': target_year.name,
+            'class_teachers_copied': created_ctas,
+            'subject_teachers_copied': created_stas,
+        }
+    )
+
+    return {
+        'class_teacher_count': created_ctas,
+        'subject_teacher_count': created_stas,
+        'unmapped_reasons': unmapped_reasons
+    }
+
