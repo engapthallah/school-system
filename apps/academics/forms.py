@@ -1,5 +1,5 @@
 from django import forms
-from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Subject
+from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Subject, Shift
 
 
 class AcademicYearForm(forms.ModelForm):
@@ -46,16 +46,55 @@ class GradeLevelForm(forms.ModelForm):
             self.fields['short_code'].help_text = "short_code is immutable once created."
 
 
+class ShiftForm(forms.ModelForm):
+    class Meta:
+        model = Shift
+        fields = ['name', 'code', 'order', 'start_time', 'end_time', 'is_active']
+        widgets = {
+            'name': forms.TextInput(attrs={'class': 'input-field'}),
+            'code': forms.TextInput(attrs={'class': 'input-field'}),
+            'order': forms.NumberInput(attrs={'class': 'input-field'}),
+            'start_time': forms.TimeInput(attrs={'type': 'time', 'class': 'input-field'}),
+            'end_time': forms.TimeInput(attrs={'type': 'time', 'class': 'input-field'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields['code'].widget.attrs['readonly'] = True
+            self.fields['code'].help_text = "Shift code is immutable once created."
+
+
 class SectionForm(forms.ModelForm):
     class Meta:
         model = Section
-        fields = ['grade_level', 'academic_year', 'name', 'capacity', 'is_active']
+        fields = ['grade_level', 'academic_year', 'shift', 'name', 'capacity', 'is_active']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'input-field'}),
             'capacity': forms.NumberInput(attrs={'class': 'input-field'}),
             'grade_level': forms.Select(attrs={'class': 'input-field'}),
             'academic_year': forms.Select(attrs={'class': 'input-field'}),
+            'shift': forms.Select(attrs={'class': 'input-field'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from django.db.models import Q
+        self.fields['shift'].queryset = Shift.objects.filter(is_active=True)
+        self.fields['shift'].required = False
+        if self.instance and self.instance.pk and getattr(self.instance, 'shift_id', None):
+            self.fields['shift'].queryset = Shift.objects.filter(
+                Q(is_active=True) | Q(pk=self.instance.shift_id)
+            )
+
+    def clean_shift(self):
+        shift = self.cleaned_data.get('shift')
+        if not shift:
+            shift, _ = Shift.objects.get_or_create(
+                code='MORNING',
+                defaults={'name': 'Morning', 'order': 1, 'is_active': True}
+            )
+        return shift
 
 
 class SubjectForm(forms.ModelForm):

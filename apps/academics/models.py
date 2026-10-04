@@ -128,10 +128,51 @@ class GradeLevel(BaseModel):
         super().save(*args, **kwargs)
 
 
+class Shift(BaseModel):
+    """Shift model representing school shifts (e.g. MORNING, AFTERNOON)."""
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=20, unique=True, db_index=True)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=1)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['order', 'name']
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        super().clean()
+        if self.pk:
+            original = Shift.objects.filter(pk=self.pk).values('code').first()
+            if original and original['code'] != self.code:
+                raise ValidationError({'code': "Shift code is immutable and cannot be altered once created."})
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValidationError({'end_time': "End time must be later than start time."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+def get_default_shift_pk():
+    """Callable default returning MORNING shift pk."""
+    shift, _ = Shift.objects.get_or_create(
+        code='MORNING',
+        defaults={'name': 'Morning', 'order': 1, 'is_active': True}
+    )
+    return shift.pk
+
+
 class Section(BaseModel):
     """Section model representing a class division for a grade level in an academic year."""
     grade_level = models.ForeignKey(GradeLevel, on_delete=models.CASCADE, related_name='sections')
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.CASCADE, related_name='sections')
+    shift = models.ForeignKey(Shift, on_delete=models.PROTECT, related_name='sections', default=get_default_shift_pk)
     name = models.CharField(max_length=50, help_text="e.g. Section A, Blue")
     capacity = models.PositiveIntegerField(default=get_default_section_capacity)
     is_active = models.BooleanField(default=True)

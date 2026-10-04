@@ -1,9 +1,9 @@
 from django.core.management.base import BaseCommand
-from apps.academics.models import GradeLevel
+from apps.academics.models import GradeLevel, Shift
 
 
 class Command(BaseCommand):
-    help = 'Idempotent command to populate initial GradeLevel structure (KG1-KG3, Grade 1-8).'
+    help = 'Idempotent command to populate initial GradeLevel structure and Shifts (MORNING, AFTERNOON).'
 
     def handle(self, *args, **options):
         self.stdout.write("Initializing standard GradeLevel structure...")
@@ -44,4 +44,34 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(
             f"\nFinished GradeLevel setup! Created: {created_count}, Preserved Existing: {existing_count}."
+        ))
+
+        # Initial Shifts
+        self.stdout.write("\nInitializing standard Shifts (MORNING, AFTERNOON)...")
+        shifts_data = [
+            {'code': 'MORNING', 'name': 'Morning', 'order': 1},
+            {'code': 'AFTERNOON', 'name': 'Afternoon', 'order': 2},
+        ]
+
+        created_shifts = 0
+        existing_shifts = 0
+
+        for item in shifts_data:
+            shift, created = Shift.objects.get_or_create(
+                code=item['code'],
+                defaults={
+                    'name': item['name'],
+                    'order': item['order'],
+                    'is_active': True,
+                }
+            )
+            if created:
+                created_shifts += 1
+                self.stdout.write(self.style.SUCCESS(f" - Created Shift '{shift.name}' ({shift.code})"))
+            else:
+                existing_shifts += 1
+                self.stdout.write(f" - Existing Shift '{shift.name}' ({shift.code}) preserved unchanged.")
+
+        self.stdout.write(self.style.SUCCESS(
+            f"Finished Shifts setup! Created: {created_shifts}, Preserved Existing: {existing_shifts}."
         ))

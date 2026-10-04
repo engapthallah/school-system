@@ -23,15 +23,27 @@ class PermissionCode:
     ROLLBACK_PROMOTION = 'rollback_promotion'
     SET_CURRENT_ACADEMIC_YEAR = 'set_current_academic_year'
 
+    STAFF_VIEW = 'staff.view'
+    STAFF_MANAGE = 'staff.manage'
+    STAFF_VIEW_SENSITIVE = 'staff.view_sensitive'
+    STAFF_EXPORT = 'staff.export'
+    STAFF_VIEW_OWN = 'staff.view_own'
+    STAFF_CREATE_LOGIN = 'staff.create_login'
+    ASSIGNMENTS_VIEW = 'assignments.view'
+    ASSIGNMENTS_MANAGE = 'assignments.manage'
+    SHIFTS_MANAGE = 'shifts.manage'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
     RoleCode.HEAD_TEACHER: [
         'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students',
         'view_promotion_history', 'manage_promotion', 'execute_promotion', 'set_current_academic_year',
+        'shifts.manage', 'staff.view', 'staff.manage', 'assignments.view', 'assignments.manage', 'staff.export',
     ],
     RoleCode.TEACHER: [
-        'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles'
+        'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
+        'staff.view_own',
     ],
     RoleCode.ACCOUNTANT: [
         'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'

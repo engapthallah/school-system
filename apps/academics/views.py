@@ -7,10 +7,10 @@ from django.views.generic import TemplateView
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.permissions import RoleCode
-from apps.academics.selectors import get_academic_setup_summary, get_all_academic_years, get_all_grade_levels, get_sections_for_year
+from apps.academics.selectors import get_academic_setup_summary, get_all_academic_years, get_all_grade_levels, get_sections_for_year, get_all_shifts
 from apps.academics.services import set_current_academic_year, copy_sections_from_previous_year, archive_section, archive_academic_entity
-from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Subject
-from apps.academics.forms import AcademicYearForm, TermForm, GradeLevelForm, SectionForm, SubjectForm
+from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Subject, Shift
+from apps.academics.forms import AcademicYearForm, TermForm, GradeLevelForm, SectionForm, SubjectForm, ShiftForm
 
 
 class AcademicSetupHubView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
@@ -23,11 +23,13 @@ class AcademicSetupHubView(LoginRequiredMixin, RoleRequiredMixin, TemplateView):
         context['summary'] = get_academic_setup_summary()
         context['years'] = get_all_academic_years()
         context['grade_levels'] = get_all_grade_levels()
+        context['shifts'] = get_all_shifts()
         context['year_form'] = AcademicYearForm()
         context['term_form'] = TermForm()
         context['grade_form'] = GradeLevelForm()
         context['section_form'] = SectionForm()
         context['subject_form'] = SubjectForm()
+        context['shift_form'] = ShiftForm()
         return context
 
 
@@ -262,5 +264,46 @@ class SubjectArchiveView(LoginRequiredMixin, RoleRequiredMixin, View):
         except ValidationError as e:
             messages.error(request, str(e))
         return redirect('academics:hub')
+
+
+class ShiftCreateView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]
+
+    def post(self, request, *args, **kwargs):
+        form = ShiftForm(request.POST)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Shift created successfully.")
+        else:
+            messages.error(request, f"Error creating shift: {form.errors.as_text()}")
+        return redirect('academics:hub')
+
+
+class ShiftUpdateView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]
+
+    def post(self, request, pk, *args, **kwargs):
+        shift = get_object_or_404(Shift, pk=pk)
+        form = ShiftForm(request.POST, instance=shift)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"Shift '{shift.name}' updated.")
+        else:
+            messages.error(request, f"Error updating shift: {form.errors.as_text()}")
+        return redirect('academics:hub')
+
+
+class ShiftArchiveView(LoginRequiredMixin, RoleRequiredMixin, View):
+    allowed_roles = [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]
+
+    def post(self, request, pk, *args, **kwargs):
+        shift = get_object_or_404(Shift, pk=pk)
+        try:
+            archive_academic_entity('shift', shift, actor=request.user)
+            messages.success(request, f"Shift '{shift.name}' archived successfully.")
+        except ValidationError as e:
+            messages.error(request, str(e))
+        return redirect('academics:hub')
+
 
 

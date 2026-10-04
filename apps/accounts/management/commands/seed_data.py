@@ -136,12 +136,16 @@ class Command(BaseCommand):
         from datetime import date
         from django.db import transaction
         from simple_history.utils import bulk_create_with_history
-        from apps.academics.models import AcademicYear, GradeLevel, Section
+        from apps.academics.models import AcademicYear, GradeLevel, Section, Shift
         from apps.students.models import Student, Guardian, StudentGuardian, Enrollment, EnrollmentStatus, StudentStatus
 
         self.stdout.write(self.style.SUCCESS("Starting Promotion Demo Data Seeding (~3,000 students)..."))
 
-        # 1. Academic Years
+        # 1. Shifts
+        morning_shift, _ = Shift.objects.get_or_create(code="MORNING", defaults={'name': 'Morning', 'order': 1, 'is_active': True})
+        afternoon_shift, _ = Shift.objects.get_or_create(code="AFTERNOON", defaults={'name': 'Afternoon', 'order': 2, 'is_active': True})
+
+        # 2. Academic Years
         with transaction.atomic():
             # If current year exists, unmark it before creating/setting source year
             source_year, _ = AcademicYear.objects.get_or_create(
@@ -174,7 +178,7 @@ class Command(BaseCommand):
 
         self.stdout.write(f" - Academic Years: {source_year.name} (Source) -> {target_year.name} (Target)")
 
-        # 2. Grade Levels (KG1 to Grade 8)
+        # 3. Grade Levels (KG1 to Grade 8)
         grades_config = [
             ("KG1", "Kindergarten 1", 1, False),
             ("KG2", "Kindergarten 2", 2, False),
@@ -204,30 +208,37 @@ class Command(BaseCommand):
 
         self.stdout.write(f" - Configured {len(grade_objs)} Grade Levels (KG1 through Grade 8)")
 
-        # 3. Sections (8 sections per grade: A to H, capacity 35)
+        # 4. Sections (8 sections per grade: A to H, capacity 35, both shifts used)
         section_names = ["A", "B", "C", "D", "E", "F", "G", "H"]
         source_sections = []
         target_sections = []
 
         for grade in grade_objs:
             for sname in section_names:
+                sec_shift = morning_shift if sname in ["A", "B", "C", "D"] else afternoon_shift
                 sec_src, _ = Section.objects.get_or_create(
                     academic_year=source_year,
                     grade_level=grade,
                     name=sname,
-                    defaults={'capacity': 35, 'is_active': True}
+                    defaults={'capacity': 35, 'is_active': True, 'shift': sec_shift}
                 )
+                if sec_src.shift_id != sec_shift.id:
+                    sec_src.shift = sec_shift
+                    sec_src.save()
                 source_sections.append(sec_src)
 
                 sec_tgt, _ = Section.objects.get_or_create(
                     academic_year=target_year,
                     grade_level=grade,
                     name=sname,
-                    defaults={'capacity': 35, 'is_active': True}
+                    defaults={'capacity': 35, 'is_active': True, 'shift': sec_shift}
                 )
+                if sec_tgt.shift_id != sec_shift.id:
+                    sec_tgt.shift = sec_shift
+                    sec_tgt.save()
                 target_sections.append(sec_tgt)
 
-        self.stdout.write(f" - Created {len(source_sections)} Source Sections and {len(target_sections)} Target Sections (Capacity 35)")
+        self.stdout.write(f" - Created {len(source_sections)} Source Sections and {len(target_sections)} Target Sections (Capacity 35, Morning & Afternoon shifts)")
 
         # 4. Generate ~3,000 Students & Enrollments (34 per source section = 2,992 students)
         first_names = [

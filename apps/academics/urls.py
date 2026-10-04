@@ -5,7 +5,8 @@ from .views import (
     TermCreateView, TermUpdateView, TermArchiveView,
     GradeLevelCreateView, GradeLevelUpdateView, GradeLevelArchiveView,
     SectionCreateView, SectionUpdateView, SectionArchiveView,
-    SubjectCreateView, SubjectUpdateView, SubjectArchiveView
+    SubjectCreateView, SubjectUpdateView, SubjectArchiveView,
+    ShiftCreateView, ShiftUpdateView, ShiftArchiveView
 )
 
 app_name = 'academics'
@@ -28,6 +29,11 @@ urlpatterns = [
     path('grade-levels/create/', GradeLevelCreateView.as_view(), name='create_grade_level'),
     path('grade-levels/<uuid:pk>/edit/', GradeLevelUpdateView.as_view(), name='edit_grade_level'),
     path('grade-levels/<uuid:pk>/archive/', GradeLevelArchiveView.as_view(), name='archive_grade_level'),
+
+    # Shifts
+    path('shifts/create/', ShiftCreateView.as_view(), name='create_shift'),
+    path('shifts/<uuid:pk>/edit/', ShiftUpdateView.as_view(), name='edit_shift'),
+    path('shifts/<uuid:pk>/archive/', ShiftArchiveView.as_view(), name='archive_shift'),
 
     # Sections
     path('sections/create/', SectionCreateView.as_view(), name='create_section'),

@@ -41,7 +41,7 @@ def copy_sections_from_previous_year(source_year_id, target_year_id, preview_onl
     source_year = AcademicYear.objects.get(id=source_year_id)
     target_year = AcademicYear.objects.get(id=target_year_id)
 
-    source_sections = Section.objects.filter(academic_year=source_year, is_active=True).select_related('grade_level')
+    source_sections = Section.objects.filter(academic_year=source_year, is_active=True).select_related('grade_level', 'shift')
     existing_target_sections = set(
         Section.objects.filter(academic_year=target_year).values_list('grade_level_id', 'name')
     )
@@ -54,6 +54,7 @@ def copy_sections_from_previous_year(source_year_id, target_year_id, preview_onl
             item_data = {
                 'grade_level': sec.grade_level,
                 'academic_year': target_year,
+                'shift': sec.shift,
                 'name': sec.name,
                 'capacity': sec.capacity,
                 'is_active': True,
