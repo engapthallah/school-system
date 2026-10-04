@@ -8,5 +8,6 @@ urlpatterns = [
     path('students/', include('apps.students.urls', namespace='students')),
     path('staff/', include('apps.staff.urls', namespace='staff')),
     path('timetable/', include('apps.timetable.urls', namespace='timetable')),
+    path('attendance/', include('apps.attendance.urls', namespace='attendance')),
     path('', include('apps.core.urls', namespace='core')),
 ]

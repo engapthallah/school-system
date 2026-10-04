@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     'apps.students.apps.StudentsConfig',
     'apps.staff.apps.StaffConfig',
     'apps.timetable.apps.TimetableConfig',
+    'apps.attendance.apps.AttendanceConfig',
 ]
 
 # Phase 1 / Phase 2 Configuration Defaults
@@ -35,6 +36,11 @@ DEFAULT_SECTION_CAPACITY = 35
 DEFAULT_PHONE_REGION = 'SO'
 ADMISSION_NUMBER_FORMAT = "ADM-{year}-{seq:04d}"
 STAFF_NUMBER_FORMAT = "STF-{year}-{seq:04d}"
+
+# Attendance Configuration (Stage 3)
+ATTENDANCE_TEACHER_EDIT_DAYS = config('ATTENDANCE_TEACHER_EDIT_DAYS', default=2, cast=int)
+ATTENDANCE_CONSECUTIVE_ABSENCE_ALERT = config('ATTENDANCE_CONSECUTIVE_ABSENCE_ALERT', default=3, cast=int)
+ATTENDANCE_LOW_RATE_PERCENT = config('ATTENDANCE_LOW_RATE_PERCENT', default=85, cast=int)
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
