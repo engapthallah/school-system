@@ -148,9 +148,21 @@ class Shift(BaseModel):
     def clean(self):
         super().clean()
         if self.pk:
-            original = Shift.objects.filter(pk=self.pk).values('code').first()
-            if original and original['code'] != self.code:
-                raise ValidationError({'code': "Shift code is immutable and cannot be altered once created."})
+            original = Shift.objects.filter(pk=self.pk).values('code', 'is_active', 'start_time', 'end_time').first()
+            if original:
+                if original['code'] != self.code:
+                    raise ValidationError({'code': "Shift code is immutable and cannot be altered once created."})
+                time_changed = (original['start_time'] != self.start_time or original['end_time'] != self.end_time)
+                deactivating = (original['is_active'] and not self.is_active)
+                if deactivating or time_changed:
+                    from apps.academics.services import can_archive_entity
+                    check_type = 'shift' if deactivating else 'shift_time_change'
+                    can_proceed, reason = can_archive_entity(check_type, self)
+                    if not can_proceed:
+                        if deactivating:
+                            raise ValidationError({'is_active': f"Cannot deactivate shift: {reason}"})
+                        else:
+                            raise ValidationError({'start_time': f"Cannot change shift times: {reason}"})
         if self.start_time and self.end_time and self.end_time <= self.start_time:
             raise ValidationError({'end_time': "End time must be later than start time."})
 

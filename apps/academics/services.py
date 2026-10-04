@@ -5,10 +5,13 @@ from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Subje
 _ARCHIVE_BLOCKERS = []
 
 
-def register_archive_blocker(blocker_func):
+def register_archive_blocker(blocker_func, prepend=False):
     """Register a callback function to check whether an academic entity can be safely archived/deleted."""
     if blocker_func not in _ARCHIVE_BLOCKERS:
-        _ARCHIVE_BLOCKERS.append(blocker_func)
+        if prepend:
+            _ARCHIVE_BLOCKERS.insert(0, blocker_func)
+        else:
+            _ARCHIVE_BLOCKERS.append(blocker_func)
 
 
 def can_archive_entity(entity_type, entity_obj):

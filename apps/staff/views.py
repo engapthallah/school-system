@@ -31,7 +31,8 @@ from apps.staff.services import (
     archive_staff_member, upload_staff_photo,
     assign_class_teacher, assign_subject_teacher,
     assign_class_teacher_to_all_subjects, end_assignment,
-    preview_and_copy_assignments, DuplicateStaffError
+    preview_and_copy_assignments, DuplicateStaffError,
+    get_teacher_today_schedule_from_registry
 )
 from apps.staff.selectors import (
     get_staff_member_by_id, get_staff_member_by_user,
@@ -787,11 +788,13 @@ class TeacherMyClassesView(View):
 
         current_year = AcademicYear.objects.filter(is_current=True).first()
         classes = get_teacher_classes(user, academic_year=current_year)
+        today_schedule = get_teacher_today_schedule_from_registry(staff)
 
         return render(request, self.template_name, {
             'staff': staff,
             'classes': classes,
-            'current_year': current_year
+            'current_year': current_year,
+            'today_schedule': today_schedule,
         })
 
 

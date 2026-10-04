@@ -17,6 +17,46 @@ from apps.staff.models import (
     SeparationReason, StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment
 )
 
+_SUBJECT_ASSIGNMENT_LISTENERS = []
+_STAFF_CHANGE_BLOCKERS = []
+_TEACHER_TODAY_SCHEDULE_PROVIDERS = []
+
+
+def register_subject_assignment_listener(listener):
+    """
+    Registers a listener for subject teacher assignments with two methods:
+    - before(section, subject, new_staff) -> list of clash error messages
+    - after(section, subject, old_staff, new_staff, actor)
+    """
+    if listener not in _SUBJECT_ASSIGNMENT_LISTENERS:
+        _SUBJECT_ASSIGNMENT_LISTENERS.append(listener)
+
+
+def register_staff_change_blocker(func):
+    """
+    Registers a blocker callback consulted on staff changes:
+    - func('remove_shift', staff=staff, removed_shifts=removed_shifts) -> (blocked: bool, message: str)
+    - func('status_change', staff=staff, new_status=new_status) -> dict with affected_count
+    """
+    if func not in _STAFF_CHANGE_BLOCKERS:
+        _STAFF_CHANGE_BLOCKERS.append(func)
+
+
+def register_teacher_today_schedule_provider(func):
+    """Registers a provider callable(staff) returning today's schedule dict."""
+    if func not in _TEACHER_TODAY_SCHEDULE_PROVIDERS:
+        _TEACHER_TODAY_SCHEDULE_PROVIDERS.append(func)
+
+
+def get_teacher_today_schedule_from_registry(staff):
+    """Consults registered provider to fetch today's lessons for staff."""
+    for provider in _TEACHER_TODAY_SCHEDULE_PROVIDERS:
+        try:
+            return provider(staff)
+        except Exception:
+            pass
+    return None
+
 
 class DuplicateStaffError(ValidationError):
     """Raised when duplicate staff records are detected and not acknowledged."""
@@ -280,7 +320,14 @@ def update_staff_member(staff, data, actor, request=None):
     # Track shift changes
     if 'shift_ids' in data:
         new_shifts = list(Shift.objects.filter(id__in=data['shift_ids'], is_active=True))
-        old_shift_names = list(staff.shifts.values_list('name', flat=True))
+        current_shifts = list(staff.shifts.all())
+        removed_shifts = [s for s in current_shifts if s not in new_shifts]
+        if removed_shifts:
+            for blocker in _STAFF_CHANGE_BLOCKERS:
+                is_blocked, reason = blocker('remove_shift', staff=staff, removed_shifts=removed_shifts)
+                if is_blocked:
+                    raise ValidationError({'shift_ids': reason})
+        old_shift_names = [s.name for s in current_shifts]
         new_shift_names = [s.name for s in new_shifts]
         if set(old_shift_names) != set(new_shift_names):
             changes['shifts'] = {'old': old_shift_names, 'new': new_shift_names}
@@ -352,6 +399,14 @@ def update_staff_status(staff, new_status, reason, actor, separation_reason=None
                 request=request
             )
 
+    affected_entries_count = 0
+    if new_status in (StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED):
+        for blocker in _STAFF_CHANGE_BLOCKERS:
+            res = blocker('status_change', staff=staff, new_status=new_status)
+            if isinstance(res, dict) and 'affected_count' in res:
+                affected_entries_count = res['affected_count']
+    staff.affected_entries_count = affected_entries_count
+
     staff.status = new_status
     staff.save()
 
@@ -376,7 +431,8 @@ def update_staff_status(staff, new_status, reason, actor, separation_reason=None
             'new_status': new_status,
             'reason': reason,
             'separation_reason': separation_reason,
-            'staff_number': staff.staff_number
+            'staff_number': staff.staff_number,
+            'affected_entries_count': affected_entries_count,
         }
     )
     return staff
@@ -711,9 +767,18 @@ def assign_subject_teacher(section, subject, staff, actor, start_date=None, requ
     start = start_date or date.today()
     old_sta = SubjectTeacherAssignment.objects.filter(section=locked_sec, subject=subject, is_active=True).first()
 
+    if old_sta and old_sta.staff_id == locked_staff.id:
+        return old_sta
+
+    # Consult assignment listeners before writing
+    for listener in _SUBJECT_ASSIGNMENT_LISTENERS:
+        if hasattr(listener, 'before'):
+            clashes = listener.before(locked_sec, subject, locked_staff)
+            if clashes:
+                msg = " ".join(clashes) if isinstance(clashes, list) else str(clashes)
+                raise ValidationError(msg)
+
     if old_sta:
-        if old_sta.staff_id == locked_staff.id:
-            return old_sta
         old_sta.is_active = False
         old_sta.end_date = start
         old_sta.save()
@@ -726,6 +791,11 @@ def assign_subject_teacher(section, subject, staff, actor, start_date=None, requ
         is_active=True,
         created_by=actor
     )
+
+    old_staff = old_sta.staff if old_sta else None
+    for listener in _SUBJECT_ASSIGNMENT_LISTENERS:
+        if hasattr(listener, 'after'):
+            listener.after(locked_sec, subject, old_staff, locked_staff, actor)
 
     record_audit_event(
         request=request,
