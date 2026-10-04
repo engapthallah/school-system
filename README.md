@@ -238,3 +238,48 @@ In a development environment with `DEBUG=True`, seed ~3,000 enrolled students ac
 .\.venv\Scripts\python.exe manage.py seed_data --promotion-demo
 ```
 Then navigate to `/students/promotion/` to start and execute a promotion run.
+
+---
+
+## 9. Staff, Shifts and Teacher Assignments (Phase 2 Stage 1)
+
+The school operates across two shifts (Morning and Afternoon). Phase 2 Stage 1 establishes complete staff coverage, shifts on sections, teacher assignment management, and role-based student visibility scoping.
+
+### 9.1 Who Can Do What (Permissions Matrix)
+- **System Administrator**: Full control over staff, positions, shifts, and assignments. Only Admin can create login accounts, change user roles, rehire left staff, archive mistaken staff, and view unmasked National ID numbers.
+- **Head Teacher**: Full management of staff profiles, positions, shifts, and teacher assignments. Can export CSV rosters. Can view sensitive fields (date of birth, home address, emergency contacts, internal notes), but National ID numbers are strictly **MASKED** (showing only the last 3 characters). Cannot create logins, change roles, rehire, or archive staff.
+- **Teacher**: Restricted to viewing their own staff profile ("My profile") and assigned classes ("My classes"). Cannot view other staff profiles or sensitive internal notes. Can view students enrolled in sections they teach for the current academic year. Read-only access (no status changes, no exports, no admissions wizard).
+- **Registrar, Accountant, Parent**: Denied on all staff and assignment URLs (HTTP 403 with `AuthEvent.EVENT_PERMISSION_DENIED` logged).
+
+### 9.2 Creating Staff and Login Accounts
+- **Atomic Staff Numbers**: Automatically generated as `STF-{year}-{seq:04d}` using `select_for_update` on `StaffCounter`. Staff numbers are permanent, sequential, and never reused.
+- **Positions & Categories**: Every staff member belongs to an active `Position` categorized as `TEACHING`, `ADMINISTRATIVE`, or `SUPPORT`. Standard positions are initialized via `setup_initial_staff_data`. Support staff (guards, cleaners, drivers) do not receive login accounts by default.
+- **Phone Normalization & Duplicate Detection**: Phone numbers are normalized to E.164. Duplicate checks flag matching first/last names with date of birth, or matching phone numbers on active staff, requiring an explicit audited acknowledgement checkbox before saving.
+- **Safe Login Creation**: Admin creates a login for a staff member using their phone number as the username. If a user account already exists with that phone, the system returns account details for explicit confirmation rather than auto-linking. New logins receive an auto-generated temporary password (shown once in the UI and never stored in plaintext or logs) and have `must_change_password=True` enforced.
+- **Status Lifecycle & Cascade**: Status transitions follow `ACTIVE <-> ON_LEAVE <-> SUSPENDED` and `ANY -> LEFT`. Transitioning to `LEFT` atomically ends all active class and subject teacher assignments, sets `end_date`, and deactivates the linked login account.
+
+### 9.3 Shifts & Teacher Assignments
+- **Shifts**: Configured in Academic Setup (`MORNING` and `AFTERNOON`). Every section requires a non-null shift foreign key (enforced in forms and rosters). Cloned sections retain their shift.
+- **Class Teacher Assignments**:
+  - Exactly one active class teacher per section (enforced by a partial unique index).
+  - Staff member must be `ACTIVE`, in a `TEACHING` position, and work the section's shift.
+  - A teacher may be class teacher of at most **ONE** active section per shift.
+  - Assigning a new class teacher atomically replaces and ends the previous active assignment.
+- **Subject Teacher Assignments**:
+  - Staff must be active, teaching, and work the section's shift.
+  - Subject must be configured for the section's grade level (`GradeLevelSubject`).
+  - Shortcut: "Class Teacher Teaches All Subjects" assigns the class teacher to all unassigned subjects of that section in one audited transaction.
+- **Copy Assignments**: Proposes copying assignments from a source academic year to a target year by matching sections on `(grade_level, name, shift)` and verifying that teachers are still active and working that shift. Two-phase flow: interactive preview modal followed by confirmed execution.
+
+### 9.4 Teacher Student-Scoping & Data Protection
+- **Current Year Section Scoping**: A teacher sees students enrolled in sections of the **current academic year** where they hold an active class teacher or subject teacher assignment. Teachers with no assignments, no staff link, or non-active status see zero students.
+- **Multi-Role Union**: For multi-role users (e.g., Teacher + Parent), visibility is calculated as a deduplicated union of teacher-scoped and parent-scoped students.
+- **Field Allowlists**: Teachers see essential demographic fields, admission number, current grade/section/shift, and a boolean `has_medical_alert` flag. Medical text, internal notes, national ID numbers, and uploaded documents are strictly excluded.
+- **IDOR Protection**: Direct URL requests by a teacher to sections, student profiles, status change modals, or student photos outside their assigned sections return HTTP 403/404 and record an `AuthEvent`.
+
+### 9.5 Trying It with the Demo Seed Data
+In a development environment (`DEBUG=True`), run the staff demo seeder to set up shifts, starter positions, ~60 staff members (including ~44 morning/afternoon/both teachers), user logins, and assignments across all sections:
+```bash
+.\.venv\Scripts\python.exe manage.py seed_data --staff-demo
+```
+Then log in as System Administrator (`admin@school.com` / `Password123!`) or Head Teacher (`headteacher@school.com` / `Password123!`) and navigate to `/staff/` or `/staff/assignments/`.

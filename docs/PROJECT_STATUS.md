@@ -10,24 +10,26 @@
 
 ## 1. EXECUTIVE SUMMARY
 
-This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 1 Complete (Stages 1–5 Complete)**.
+This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 2 In Progress (Stage 1 Complete: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping)**.
 
 ### What exists and works today
 
 - Custom user model with phone-number login, six roles, forced first-login password change
-- Academic structure: academic years, terms, grade levels (KG1–Grade 8), sections, subjects — with PostgreSQL exclusion constraints preventing date overlaps
+- Academic structure: academic years, terms, grade levels (KG1–Grade 8), sections, shifts (Morning/Afternoon), subjects — with PostgreSQL exclusion constraints preventing date overlaps
 - Student admissions: multi-step wizard, guardian linking, capacity-checked enrollment, admission-number generator
 - Student documents and photos: private off-web-root storage, file-type verification, EXIF stripping, per-student limits
 - Yearly promotion engine (Stage 5): eligibility calculation with exclusion reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option (`--promotion-demo`)
+- Staff management & teacher assignments (Phase 2 Stage 1): Shifts (Morning/Afternoon) on sections, complete staff model covering teaching, administrative and support staff, atomic staff numbers (`STF-{year}-{seq:04d}`), audited lifecycle with cascade on `LEFT`, safe login creation with single-show temporary passwords, class and subject teacher assignments with replacement logic and primary-school bulk helper, copy assignments workflow, teacher student scoping in `students_visible_to` with multi-role union, field allowlists with `has_medical_alert`, IDOR protection, role-restricted UI with HTMX, staff CSV export, and demo seed `--staff-demo`
 - Append-only audit logging at both Django and PostgreSQL trigger levels
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **157 automated tests, all passing** (verified below)
+- **198 automated tests, all passing** (verified below)
 
 ### What does NOT exist yet
 
-- Phases 2–6: Staff management, timetabling, attendance, exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
+- Phase 2 Stages 2–4: Timetabling and periods, daily attendance tracking (students and staff)
+- Phases 3–6: Exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
 
 ---
 
@@ -134,12 +136,40 @@ cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hard
 | CSV export with formula injection neutralization | **VERIFIED** | Sanitized preview and run exports; test `test_preview_csv_export_injection_safety_and_audit` passes |
 | Large dataset performance & demo seed | **VERIFIED** | `seed_data --promotion-demo` seeds ~3,000 students; O(1) query count verified; tests `test_seed_data_promotion_demo_safeguards_and_execution`, `test_constant_query_count_and_performance` pass |
 
-### 3F. NOT YET BUILT
+### 3F. Shifts & Staff Management (Phase 2 Stage 1)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Configurable Shifts (MORNING, AFTERNOON) | **VERIFIED** | `Shift` model in `apps/academics/models.py`; `clean()` validates end_time > start_time; immutable code; `setup_initial_structure` creates initial shifts idempotently; tests in `test_shifts.py` pass |
+| Required Shift on Sections | **VERIFIED** | Two-step migration added `Section.shift` (default MORNING); non-null FK; copy sections retains shift; tests `test_copy_sections_keeps_shift`, `test_shift_archive_blocker` pass |
+| Standard Positions & Categories | **VERIFIED** | `Position` model (TEACHING, ADMINISTRATIVE, SUPPORT); `setup_initial_staff_data` creates 9 editable starter positions; default_role_code cannot be ADMIN; test `test_position_default_role_cannot_be_admin` passes |
+| Atomic Staff Number Generator | **VERIFIED** | `StaffCounter` + `select_for_update()` generates `STF-{year}-{seq:04d}`; tested under concurrent threads; test `test_atomic_unique_staff_number_concurrency` passes |
+| Staff Profile Lifecycle & Cascade | **VERIFIED** | `create_staff_member()`, `update_staff_member()`, `update_staff_status()`; transitioning to `LEFT` atomically ends all active assignments, sets `end_date`, and deactivates linked user login; tests in `test_staff_services.py` pass |
+| Staff Duplicate Detection & Audited Acknowledgement | **VERIFIED** | Phone number or first+last name with DOB triggers `DuplicateStaffError`; requires explicit acknowledgement; test `test_duplicate_staff_detection_and_acknowledgement` passes |
+| Safe Login Creation with Single-Show Password | **VERIFIED** | `create_login_for_staff()` uses phone as username, handles existing-phone confirmation, generates 12-char temporary password (never stored in plaintext or logs), sets `must_change_password=True`; test `test_create_login_existing_phone_conflict` passes |
+| Staff Photo Upload & Private Storage Pipeline | **VERIFIED** | Reuses `validate_and_process_upload()`, 1024px downscaling, EXIF stripping, private storage; test `test_staff_profile_and_sensitive_masking` passes |
+| Staff Directory & CSV Export | **VERIFIED** | Server-side search, filters, pagination, summary chips; CSV export injection-safe and audited; tests in `test_staff_ui.py` pass |
+
+### 3G. Teacher Assignments & Teacher Student-Scoping (Phase 2 Stage 1)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Class Teacher Assignment Rules | **VERIFIED** | Row-locked atomic assignment; staff must be ACTIVE, TEACHING, and shift-matched; max 1 active class teacher per section; max 1 section per shift per teacher; replacement logic ends previous assignment; tests in `test_assignments.py` pass |
+| Subject Teacher Assignment Rules | **VERIFIED** | Staff must be ACTIVE, TEACHING, and shift-matched; subject must belong to section's grade level (`GradeLevelSubject`); tests in `test_assignments.py` pass |
+| Class Teacher Teaches All Subjects | **VERIFIED** | `assign_class_teacher_to_all_subjects()` primary school bulk convenience; test `test_assign_class_teacher_to_all_subjects` passes |
+| Copy Assignments Between Years | **VERIFIED** | `preview_and_copy_assignments()` two-phase preview and confirm; matches on `(grade_level, name, shift)`; checks active status and shift; never overwrites; test `test_copy_assignments_preview_and_confirm` passes |
+| Teacher Student-Scoping in `students_visible_to` | **VERIFIED** | Teachers see enrolled students of sections where they hold an active class or subject assignment in the current academic year; teachers with no assignments or non-active status see nobody; test `test_teacher_sees_only_assigned_sections_current_year` passes |
+| Multi-Role Union & IDOR Protection | **VERIFIED** | Multi-role user (e.g. Teacher + Parent) sees deduplicated union; IDOR attempts to view unassigned rosters or student profiles return 403/404 and log `AuthEvent`; tests `test_teacher_also_parent_union`, `test_idor_protection_for_teachers` pass |
+| Teacher Field Allowlists & Medical Flag | **VERIFIED** | Conceals medical notes, internal notes, national ID numbers, and documents; exposes boolean `has_medical_alert`; test `test_teacher_field_allowlist_and_sensitive_exclusion` passes |
+| Demo Seeding (`--staff-demo`) & Constant Query Benchmarks | **VERIFIED** | `seed_data --staff-demo` creates ~60 staff members (including ~44 teachers), user logins, and assignments; constant query counts verified for directory, assignments, workload, and scoping; tests in `test_performance.py` pass |
+
+### 3H. NOT YET BUILT
 
 | Capability | Planned Phase | Status |
 |:---|:---|:---|
-| Staff management & teacher assignments | Phase 2 | **MISSING** |
-| Timetable & attendance | Phase 2 | **MISSING** |
+| Timetable & periods | Phase 2 Stage 2 | **PLANNED** |
+| Student daily attendance by class teacher | Phase 2 Stage 3 | **PLANNED** |
+| Staff attendance & Phase 2 closure | Phase 2 Stage 4 | **PLANNED** |
 | Exams, grading, report cards | Phase 3 | **MISSING** |
 | Fees, invoicing, payments, receipts | Phase 4 | **MISSING** |
 | Parent portal & SMS | Phase 5 | **MISSING** |
@@ -153,9 +183,9 @@ Six roles are defined in `apps/accounts/permissions.py`:
 
 | Role Code | Display Name | Wildcard | Key Permissions |
 |:---|:---|:---|:---|
-| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `rollback_promotion`) |
-| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `manage_staff`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` |
-| `TEACHER` | Teacher | No | `view_dashboard`, `view_assigned_classes`, `grade_students`, `view_student_profiles` |
+| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `staff.create_login`, `change_staff_roles`, `rehire_staff`, `archive_staff`, `rollback_promotion`, unmasked national ID) |
+| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `staff.view`, `staff.manage`, `staff.export`, `assignments.view`, `assignments.manage`, `shifts.manage`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` (National ID masked) |
+| `TEACHER` | Teacher | No | `view_dashboard`, `staff.view_own`, `view_assigned_classes`, `grade_students`, `view_student_profiles` |
 | `ACCOUNTANT` | Accountant | No | `view_dashboard`, `manage_fees`, `view_financial_reports`, `issue_receipts` |
 | `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments`, `view_promotion_history` |
 | `PARENT` | Parent / Guardian | No | `view_dashboard`, `view_child_records`, `view_child_attendance`, `pay_fees` |
@@ -170,9 +200,9 @@ Six roles are defined in `apps/accounts/permissions.py`:
 | Admin, Head Teacher, Registrar | All non-archived students |
 | Accountant | All non-archived students except `APPLICANT` (Active, Suspended, Transferred, Graduated, Withdrawn) |
 | Parent | Only students linked via `StudentGuardian → Guardian → user` |
-| Teacher | **Nobody yet** — class assignment scoping is Phase 2 |
+| Teacher | Only students enrolled in sections of the current academic year where the teacher holds an active class or subject teacher assignment |
 
-**Evidence**: `students_visible_to()` in `apps/students/selectors.py`; tests `test_accountant_visibility_across_statuses_and_fields`, `test_idor_parent_cannot_access_other_child_profile_roster_status_or_export` pass.
+**Evidence**: `students_visible_to()` in `apps/students/selectors.py`; tests `test_accountant_visibility_across_statuses_and_fields`, `test_teacher_sees_only_assigned_sections_current_year`, `test_teacher_also_parent_union`, `test_idor_protection_for_teachers` pass.
 
 ---
 
@@ -184,13 +214,14 @@ Six roles are defined in `apps/accounts/permissions.py`:
 |:---|:---|:---|
 | `core` | `BaseModel` (abstract), `TimeStampedModel` (abstract), `UUIDModel` (abstract), `AuditEvent` | `apps/core/models.py` |
 | `accounts` | `Role`, `User`, `UserProfile`, `AuthEvent` | `apps/accounts/models.py` |
-| `academics` | `AcademicYear`, `Term`, `GradeLevel`, `Section`, `Subject`, `GradeLevelSubject` | `apps/academics/models.py` |
+| `academics` | `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `GradeLevelSubject` | `apps/academics/models.py` |
 | `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionDraft`, `PromotionDraftItem`, `PromotionRun`, `PromotionRunItem` | `apps/students/models.py` |
+| `staff` | `Position`, `StaffCounter`, `StaffMember`, `StaffStatusChange`, `ClassTeacherAssignment`, `SubjectTeacherAssignment` | `apps/staff/models.py` |
 
 ### Key Schema Facts
 
-- **All models** (except `AdmissionCounter`, `AuditEvent`, `AuthEvent`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
-- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`.
+- **All domain models** (except counters, `AuditEvent`, `AuthEvent`, `StaffStatusChange`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
+- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`, `Position`, `StaffMember`, `ClassTeacherAssignment`, `SubjectTeacherAssignment`.
 - **Database constraints** (enforced at PostgreSQL level):
   - `unique_current_academic_year`: Only one academic year can have `is_current=True`
   - `prevent_academic_year_overlap`: Date-range exclusion constraint on `AcademicYear`
@@ -202,6 +233,10 @@ Six roles are defined in `apps/accounts/permissions.py`:
   - `unique_draft_student`: Unique constraint per (draft, student)
   - `unique_active_promotion_run_per_pair`: One non-rolled-back promotion per year pair
   - `unique_run_student`: Unique constraint per (run, student)
+  - `unique_active_class_teacher_per_section`: Partial unique index ensuring at most one active class teacher per section
+  - `unique_active_subject_teacher_per_section_subject`: Partial unique index ensuring at most one active teacher per section-subject pair
+  - `unique_staff_member_user`: Partial unique index ensuring at most one StaffMember linked to a User account
+  - `unique_staff_number`: Unique constraint on staff_number
 
 ### Migration Status
 
@@ -212,12 +247,16 @@ academics
  [X] 0001_initial
  [X] 0002_academicyear_prevent_academic_year_overlap_and_more
  [X] 0003_academicyear_is_active_and_more
+ [X] 0004_shift_historicalshift_section_shift_and_more
+ [X] 0005_alter_section_shift
 accounts
  [X] 0001_initial
  [X] 0002_migrate_non_auth_audit_events
 core
  [X] 0001_initial
  [X] 0002_append_only_triggers
+staff
+ [X] 0001_initial
 students
  [X] 0001_initial
  [X] 0002_alter_studentdocument_options_and_more
@@ -374,12 +413,19 @@ tests/test_concurrency.py::test_concurrent_admission_number_generation PASSED
 | `test_promotion_part4.py` | 5 | Admin-only rollback, latest run check, blocker registry, conflict detection, exact restoration |
 | `test_promotion_part5.py` | 5 | Permissions matrix across all 6 roles, IDOR, CSV injection safety, execution confirmation, set-current |
 | `test_promotion_part6.py` | 3 | --promotion-demo seed command, constant query O(1) performance, real-thread concurrent execution contention |
-| **Total** | **157** | **100% Passing** |
+| `test_shifts.py` | 6 | Shifts model, code immutability, end_time validation, section migration, archive blockers, CRUD |
+| `test_staff_models.py` | 6 | Positions setup, default role safety, atomic staff numbers, staff constraints, assignments uniqueness, read-only admin |
+| `test_staff_services.py` | 9 | Creation, duplicate detection, status cascade on LEFT, logins, roles, rehire, archive, concurrency |
+| `test_assignments.py` | 7 | Class/subject teacher rules, replacement, teaches all subjects, copy assignments, concurrency |
+| `test_teacher_scoping.py` | 4 | Current year section scoping, multi-role union, field allowlists with has_medical_alert, IDOR protection |
+| `test_staff_ui.py` | 4 | Directory filters/search, CSV export injection safety, profile sensitive masking, assignments & teacher pages |
+| `test_performance.py` | 4 | Constant query benchmarks for directory, assignments, workload, and student scoping |
+| **Total** | **198** | **100% Passing** |
 
 ### What Is NOT Tested
 
 - No integration tests for the full HTMX flow (browser-level clicks, JavaScript)
-- No load/stress testing
+- No load/stress testing beyond unit query benchmark assertions
 - No tests for Celery async workers (Celery is configured but no tasks are defined)
 - No coverage report generated (no `--cov` flag in `pytest.ini`)
 
@@ -627,10 +673,11 @@ pytest-cov==5.0.0
 |:---|:---|:---|
 | `core` | `/` | 1 (dashboard) |
 | `accounts` | `/accounts/` | 4 (login, logout, force-password-change, profile) |
-| `academics` | `/academics/` | 17 (hub + CRUD for years, terms, grades, sections, subjects + set-current + copy-sections) |
-| `students` | `/students/` | 16 (directory, wizard, overrides, CSV, roster, profile, status, parent-account, document CRUD, photo) |
+| `academics` | `/academics/` | 21 (hub + CRUD for years, terms, grades, shifts, sections, subjects + set-current + copy-sections) |
+| `students` | `/students/` | 23 (directory, wizard, overrides, CSV, roster, profile, status, parent-account, document CRUD, photo, promotion draft/run/items/rollback/CSV) |
+| `staff` | `/staff/` | 18 (directory, create, profile, edit, status, photo upload/serve, login management, CSV export, assignments grid, assign CTA/STA/all-subjects, end assignment, copy assignments preview/confirm, my-classes, my-profile) |
 | `admin` | `/admin/` | Django admin |
-| **Total** | | **38+** user-facing routes |
+| **Total** | | **67+** user-facing routes |
 
 ### E. Environment Variables
 

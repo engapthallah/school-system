@@ -1,9 +1,9 @@
 # PROJECT BRIEF: School Management System
 
 - **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
-- **Document Version**: 1.5
+- **Document Version**: 1.6
 - **Last Updated**: 2026-10-04
-- **Current Phase**: Phase 0 Done, Phase 1 Done (Stages 1–5 Completed: Academic Setup, Students, Documents & Storage, Promotion Engine)
+- **Current Phase**: Phase 0 Done, Phase 1 Done, Phase 2 in Progress (Stage 1 Done: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping)
 
 ---
 
@@ -95,10 +95,10 @@ This document is the persistent memory and single source of truth for the projec
 | Module | Summary | Target Phase | Status |
 | :--- | :--- | :--- | :--- |
 | **1. Core** | Base models, modular settings, custom User model, multi-role RBAC, security audit logging, HTMX layout system. | Phase 0 | **Done** |
-| **2. Academic Structure** | Academic years, terms, grades/classes, sections, and subjects setup. | Phase 1 | **Done (Stages 1–2 Complete)** |
+| **2. Academic Structure** | Academic years, terms, grades/classes, sections, shifts, and subjects setup. | Phase 1/2 | **Done (Phase 1 Stages 1–2 & Shifts Complete)** |
 | **3. Students** | Student admissions, profiles, guardian linkages, documents, and yearly promotion engine. | Phase 1 | **Done (Stages 3–5 Complete)** |
-| **4. Staff** | Staff directories, teacher profiles, and class/subject teacher assignments. | Phase 2 | Not Started |
-| **5. Timetable & Attendance** | Class timetables, daily attendance recording for students and staff. | Phase 2 | Not Started |
+| **4. Staff** | Staff directories, positions, teacher profiles, class/subject teacher assignments, scoping. | Phase 2 | **Done (Stage 1 Complete)** |
+| **5. Timetable & Attendance** | Class timetables, daily attendance recording for students and staff. | Phase 2 | Stage 2–4 Planned |
 | **6. Exams & Grades** | Exam schedules, assessment entries, grade calculations, and report card generation. | Phase 3 | Not Started |
 | **7. Fees & Finance** | Fee structures, invoicing, payment recording, receipts, arrears, and discounts/scholarships. | Phase 4 | Not Started |
 | **8. Parent Portal & Comms** | Parent dashboard, student reports view, invoice status, announcements, and SMS notifications. | Phase 5 | Not Started |
@@ -115,11 +115,17 @@ This document is the persistent memory and single source of truth for the projec
 | :--- | :--- | :--- |
 | **Phase 0** | Foundation: Project structure, auth, multi-role RBAC, design system, tests, seed command | **Done** |
 | **Phase 1** | Academic structure, Student management, Documents & Storage, Yearly Promotion Engine (Stages 1–5 Complete) | **Done** |
-| **Phase 2** | Staff management, Timetabling, Daily attendance tracking | Not Started |
+| **Phase 2** | Staff, Timetable, and Attendance: Stage 1 (Staff & Assignments - Done); Stage 2 (Timetable); Stage 3 (Student Attendance by Class Teacher); Stage 4 (Staff Attendance & Phase 2 Closure) | **In Progress** |
 | **Phase 3** | Exams, Grading system, Report cards generation | Not Started |
 | **Phase 4** | Fee management, Financial invoicing, Payments & Receipts | Not Started |
 | **Phase 5** | Parent Portal access, Announcements, SMS notification channels | Not Started |
 | **Phase 6** | Executive Dashboards, System Hardening, Load Testing, Production Deployment | Not Started |
+
+### Phase 2 Detailed Stages Breakdown
+- **Stage 1: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping** (`Done`): Configurable shifts (Morning/Afternoon), non-null shift on sections, complete staff model covering teaching, administrative and support staff, atomic staff number sequence (`STF-{year}-{seq:04d}`), audited staff lifecycle with cascade on `LEFT`, safe login creation with single-show temporary passwords, class and subject teacher assignments with primary-school bulk helper, copy assignments workflow, teacher student scoping in `students_visible_to` with multi-role union, field allowlists with `has_medical_alert`, IDOR protection, role-restricted UI with HTMX, staff CSV export, and demo seed `--staff-demo`.
+- **Stage 2: Timetable and Periods** (`Planned`): Timetable periods, weekly bell schedules per shift, room allocations, subject period allocation per section, clash prevention algorithms.
+- **Stage 3: Student Attendance (Daily by Class Teacher)** (`Planned`): Daily student attendance taken once per day by the section's active class teacher, present/absent/late/excused statuses, automated absence alerts.
+- **Stage 4: Staff Attendance & Phase 2 Closure** (`Planned`): Staff check-in/attendance logging, shift-based attendance reports, Phase 2 consolidation and hardening.
 
 ### Definition of Done (Required for Every Phase):
 - [ ] Implementation plan submitted and explicitly approved by the user.
@@ -211,6 +217,18 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-04** | The Target Year is Not Made Current Automatically | Promotion execution leaves the current academic year unchanged; an explicit, separate action on the run detail page lets Admin or Head Teacher switch the target year to current via `set_current_academic_year`. |
 | **2026-10-04** | Rollback Rules | Rollback is Admin-only, requires a reason, applies strictly to the most recent non-rolled-back run, and is blocked if registered blockers report downstream records or if any student's status or enrollment has mutated since execution. Re-promotion of the year pair is allowed afterwards. |
 | **2026-10-04** | CANCELLED Enrollment Status | Added `EnrollmentStatus.CANCELLED` to choices; cancelled enrollments hold zero capacity seats, are ignored by one-active-enrollment uniqueness constraints, and are hidden by default in UI with a toggle. |
+| **2026-10-04** | Two Shifts | The school operates across two distinct daily shifts (Morning and Afternoon), configured as `MORNING` and `AFTERNOON` in `apps/academics/models.py`. Every section requires a non-null shift foreign key (enforced in forms, rosters, and cloning). |
+| **2026-10-04** | All Staff Included | The staff module covers all school staff across Teaching, Administrative, and Support categories (security guards, cleaners, drivers). |
+| **2026-10-04** | Attendance Once Daily by the Class Teacher | Daily student attendance in Stage 3 will be taken once per day by the section's assigned Class Teacher. |
+| **2026-10-04** | One Class Teacher per Section | Each active section has at most one active Class Teacher at any time, enforced by database partial unique index. |
+| **2026-10-04** | Class Teacher Limited to One Section per Shift | A teacher may be the active class teacher of at most one section per shift, allowing staff who work both shifts to hold one morning section and one afternoon section. |
+| **2026-10-04** | Teachers See Only Their Assigned Sections of Current Year | Teachers are scoped in `students_visible_to` strictly to students enrolled in sections of the current academic year where the teacher holds an active class or subject teacher assignment. Teachers with no assignments, no staff link, or non-active status see nobody. |
+| **2026-10-04** | Teachers See Medical-Alert Flag but No Medical Text | Teacher student scoping exposes a boolean `has_medical_alert` flag for classroom duty-of-care while strictly concealing medical notes, texts, national IDs, and documents. |
+| **2026-10-04** | Staff National ID Visible to Admin Only and Masked for Head Teacher | Staff National ID numbers are sensitive; fully visible only to System Administrator, masked (last 3 characters only) for Head Teacher, and hidden in Change History. |
+| **2026-10-04** | Support Staff Have No Login by Default | Support staff (guards, cleaners, drivers) do not receive login User accounts by default; logins are created intentionally by an Administrator. |
+| **2026-10-04** | LEFT Ends Assignments and Deactivates Login | Transitioning staff status to `LEFT` atomically ends all active class and subject teacher assignments, sets `end_date`, and deactivates the linked login account in a single transaction. |
+| **2026-10-04** | Shift Times Set by Admin Before Timetable | Shift start and end times remain empty by default and must be configured by an Admin/Head Teacher prior to timetable creation in Stage 2. |
+| **2026-10-04** | Staff Number Format | Staff identifiers follow format `STF-{year}-{seq:04d}`, generated atomically with `select_for_update` on `StaffCounter`. |
 
 ---
 
@@ -224,6 +242,8 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-02** | `1.3` | Finalized Stage 4 Closure & Hardening: PostgreSQL append-only triggers on AuditEvent/AuthEvent, phone number E.164 normalization via phonenumbers library with Somali formats, 60 MP image limit & 1024px photo downscaling, private_media git exclusion & safe join path traversal protection, session update throttling, and brief/branding updates. |
 | **2026-10-02** | `1.4` | Additional Hardening Fixes G1–G6: Resolved python-magic / libmagic1 Docker dependencies with platform markers, verified db.sqlite3 never committed and removed from working tree, untracked and documented standalone Tailwind CLI build workflow, expanded Accountant student visibility to all non-APPLICANT statuses with strict field privacy protections, cleaned duplicate settings/README sections, standardized on `.venv`, and expanded test suite to 86 tests. |
 | **2026-10-04** | `1.5` | Completed Phase 1 Stage 5: Yearly Promotion Engine. Implemented eligibility engine with reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option. Entire test suite (157 tests) passing. |
+| **2026-10-04** | `1.6` | Completed Phase 2 Stage 1: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping. Added Shift model and Section.shift migration, full apps/staff app (models, atomic counters, audited services, read-only Django admin), class/subject teacher assignments with primary-school bulk helper, copy assignments workflow, teacher student-scoping with multi-role union, field allowlists with has_medical_alert, IDOR protection, role-restricted UI with HTMX, staff CSV export, and --staff-demo command. Entire test suite (198 tests) passing. |
+
 
 ---
 

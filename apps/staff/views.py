@@ -570,7 +570,7 @@ class StaffAssignmentsView(StaffBasePermissionMixin, TemplateView):
 
         # Sections in chosen year grouped by grade and shift
         sections = Section.objects.filter(academic_year=academic_year, is_active=True).select_related(
-            'grade_level', 'shift'
+            'grade_level', 'shift', 'academic_year'
         ).prefetch_related(
             'class_teacher_assignments__staff',
             'subject_teacher_assignments__staff',
@@ -578,16 +578,20 @@ class StaffAssignmentsView(StaffBasePermissionMixin, TemplateView):
         ).order_by('grade_level__order', 'shift__order', 'name')
 
         # Structure sections with their active class teacher and subject teachers
+        grade_level_ids = {sec.grade_level_id for sec in sections}
+        gl_subjects_by_grade = {}
+        for gls in GradeLevelSubject.objects.filter(
+            grade_level_id__in=grade_level_ids,
+            subject__is_active=True
+        ).select_related('subject').order_by('subject__name'):
+            gl_subjects_by_grade.setdefault(gls.grade_level_id, []).append(gls)
+
         section_cards = []
         for sec in sections:
             active_cta = next((cta for cta in sec.class_teacher_assignments.all() if cta.is_active), None)
             active_stas = [sta for sta in sec.subject_teacher_assignments.all() if sta.is_active]
 
-            # Grade subjects for this section
-            gl_subjects = GradeLevelSubject.objects.filter(
-                grade_level=sec.grade_level,
-                subject__is_active=True
-            ).select_related('subject')
+            gl_subjects = gl_subjects_by_grade.get(sec.grade_level_id, [])
 
             sta_map = {sta.subject_id: sta for sta in active_stas}
             subjects_info = []
