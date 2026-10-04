@@ -1,12 +1,387 @@
 import datetime
-from typing import Optional, List
-from django.core.exceptions import ValidationError
-from django.db import transaction
+from typing import Optional, List, Dict, Tuple
+from django.conf import settings
+from django.core.exceptions import ValidationError, PermissionDenied
+from django.db import transaction, IntegrityError, models
+from django.utils import timezone
 
-from apps.academics.models import Shift
-from apps.attendance.models import SchoolClosure, AttendanceSession, SessionStatus
+from apps.accounts.permissions import RoleCode
+from apps.academics.models import Section, Shift
+from apps.attendance.models import (
+    SchoolClosure,
+    AttendanceSession,
+    AttendanceRecord,
+    AttendanceStatus,
+    SessionStatus,
+)
+from apps.attendance.selectors import (
+    validate_attendance_date,
+    roster_for,
+)
+from apps.core.clock import get_today
 from apps.core.services import record_audit_event
+from apps.staff.models import ClassTeacherAssignment
+from apps.students.models import Student
 
+
+def check_can_take_attendance(actor, section: Section, date: datetime.date) -> Tuple[bool, bool]:
+    """Check whether actor is permitted to take or edit attendance for section on date.
+
+    Returns:
+        (allowed: bool, on_behalf: bool)
+    Raises:
+        PermissionDenied if actor is not permitted.
+    """
+    if not actor or not actor.is_authenticated:
+        raise PermissionDenied("Authentication required to take attendance.")
+    if actor.is_superuser:
+        return True, True
+
+    roles = set(actor.roles.values_list('code', flat=True))
+    if RoleCode.ADMIN in roles or RoleCode.HEAD_TEACHER in roles:
+        # Check if actor is the active class teacher for this section on that date
+        cta = ClassTeacherAssignment.objects.filter(
+            section=section,
+            staff__user=actor,
+            is_active=True,
+            start_date__lte=date
+        ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=date)).first()
+        is_ct = (cta is not None)
+        return True, not is_ct
+
+    if RoleCode.TEACHER in roles:
+        cta = ClassTeacherAssignment.objects.filter(
+            section=section,
+            staff__user=actor,
+            is_active=True,
+            start_date__lte=date
+        ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=date)).first()
+        if not cta:
+            raise PermissionDenied("Only the designated class teacher, Admin, or Head Teacher can take attendance.")
+
+        today = get_today()
+        edit_days = getattr(settings, 'ATTENDANCE_TEACHER_EDIT_DAYS', 2)
+        earliest_allowed = today - datetime.timedelta(days=edit_days)
+        if date < earliest_allowed:
+            raise PermissionDenied(f"Attendance date {date} is outside the teacher edit window of {edit_days} days.")
+        if date > today:
+            raise PermissionDenied("Attendance cannot be taken for future dates.")
+        return True, False
+
+    raise PermissionDenied("You do not have permission to take or modify attendance.")
+
+
+def compute_session_counts(session: AttendanceSession) -> Dict[str, int]:
+    """Recomputes counts from attendance records for a session."""
+    records = AttendanceRecord.objects.filter(session=session)
+    return {
+        'roster_count': records.count(),
+        'present_count': records.filter(status=AttendanceStatus.PRESENT).count(),
+        'absent_count': records.filter(status=AttendanceStatus.ABSENT).count(),
+        'late_count': records.filter(status=AttendanceStatus.LATE).count(),
+        'excused_count': records.filter(status=AttendanceStatus.EXCUSED).count(),
+    }
+
+
+def open_session(section: Section, date: datetime.date, actor) -> AttendanceSession:
+    """Open an attendance session for section and date per Section 4.1.
+
+    Validates 2.3 and 2.6.
+    If session exists, returns it (idempotent).
+    Otherwise, in one transaction creates the OPEN session and bulk-creates
+    records initialized to PRESENT.
+    Handles concurrent opens gracefully.
+    """
+    valid, msg = validate_attendance_date(section, date)
+    if not valid:
+        raise ValidationError(msg)
+
+    allowed, on_behalf = check_can_take_attendance(actor, section, date)
+
+    # Fast path: already created
+    existing = AttendanceSession.objects.filter(section=section, date=date).first()
+    if existing:
+        return existing
+
+    cta = ClassTeacherAssignment.objects.filter(
+        section=section,
+        is_active=True,
+        start_date__lte=date
+    ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=date)).select_related('staff').first()
+    class_teacher_staff = cta.staff if cta else None
+
+    try:
+        with transaction.atomic():
+            session, created = AttendanceSession.objects.get_or_create(
+                section=section,
+                date=date,
+                defaults={
+                    'status': SessionStatus.OPEN,
+                    'opened_by': actor,
+                    'taken_by_staff': class_teacher_staff,
+                    'on_behalf': on_behalf,
+                    'roster_count': 0,
+                    'present_count': 0,
+                    'absent_count': 0,
+                    'late_count': 0,
+                    'excused_count': 0,
+                }
+            )
+            if not created:
+                return session
+
+            roster_items = roster_for(section, date, requesting_user=actor)
+            records = [
+                AttendanceRecord(
+                    session=session,
+                    student=item.student,
+                    status=AttendanceStatus.PRESENT,
+                    marked_by=actor,
+                )
+                for item in roster_items
+            ]
+            if records:
+                AttendanceRecord.objects.bulk_create(records)
+
+            session.roster_count = len(records)
+            session.present_count = len(records)
+            session.save(update_fields=['roster_count', 'present_count'])
+
+            record_audit_event(
+                actor=actor,
+                event_type="attendance.session_opened",
+                object_type="AttendanceSession",
+                object_id=str(session.pk),
+                metadata={
+                    "section_id": str(section.pk),
+                    "section_name": section.name,
+                    "date": str(date),
+                    "roster_count": len(records),
+                    "on_behalf": on_behalf,
+                }
+            )
+            return session
+    except IntegrityError:
+        return AttendanceSession.objects.get(section=section, date=date)
+
+
+def refresh_roster(session: AttendanceSession, actor) -> int:
+    """Refresh roster for an OPEN session per Section 4.2.
+
+    Adds records (PRESENT) for newly enrolled students; never removes existing records;
+    audited with the number added.
+    """
+    if session.status != SessionStatus.OPEN:
+        raise ValidationError("Cannot refresh roster for a submitted attendance session.")
+
+    check_can_take_attendance(actor, session.section, session.date)
+
+    with transaction.atomic():
+        locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
+        if locked_session.status != SessionStatus.OPEN:
+            raise ValidationError("Cannot refresh roster for a submitted attendance session.")
+
+        roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
+        existing_student_ids = set(
+            AttendanceRecord.objects.filter(session=locked_session).values_list('student_id', flat=True)
+        )
+
+        new_students = [item.student for item in roster_items if item.student.id not in existing_student_ids]
+        if new_students:
+            new_records = [
+                AttendanceRecord(
+                    session=locked_session,
+                    student=student,
+                    status=AttendanceStatus.PRESENT,
+                    marked_by=actor,
+                )
+                for student in new_students
+            ]
+            AttendanceRecord.objects.bulk_create(new_records)
+
+            counts = compute_session_counts(locked_session)
+            for k, v in counts.items():
+                setattr(locked_session, k, v)
+            locked_session.save(update_fields=list(counts.keys()))
+
+            record_audit_event(
+                actor=actor,
+                event_type="attendance.roster_refreshed",
+                object_type="AttendanceSession",
+                object_id=str(locked_session.pk),
+                metadata={
+                    "added_count": len(new_students),
+                    "added_student_ids": [str(s.id) for s in new_students],
+                    "total_roster_count": locked_session.roster_count,
+                }
+            )
+
+        return len(new_students)
+
+
+def mark_student(
+    session: AttendanceSession,
+    student: Student,
+    status: str,
+    note: str,
+    actor
+) -> AttendanceRecord:
+    """Mark a student's attendance in an OPEN session per Section 4.3.
+
+    EXCUSED requires a note. SUBMITTED sessions reject direct marking.
+    Idempotent. Updates session counters.
+    """
+    if session.status != SessionStatus.OPEN:
+        raise ValidationError("Direct marking is prohibited on submitted attendance sessions. Use corrections.")
+
+    check_can_take_attendance(actor, session.section, session.date)
+
+    if status not in AttendanceStatus.values:
+        raise ValidationError(f"Invalid attendance status: {status}")
+
+    note_clean = (note or '').strip()
+    if status == AttendanceStatus.EXCUSED and not note_clean:
+        raise ValidationError("Excused attendance requires an explanatory note.")
+
+    with transaction.atomic():
+        locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
+        if locked_session.status != SessionStatus.OPEN:
+            raise ValidationError("Direct marking is prohibited on submitted attendance sessions.")
+
+        record = AttendanceRecord.objects.select_for_update().filter(session=locked_session, student=student).first()
+        if not record:
+            record = AttendanceRecord.objects.create(
+                session=locked_session,
+                student=student,
+                status=status,
+                note=note_clean,
+                marked_by=actor,
+                marked_at=timezone.now()
+            )
+        else:
+            record.status = status
+            record.note = note_clean
+            record.marked_by = actor
+            record.marked_at = timezone.now()
+            record.save(update_fields=['status', 'note', 'marked_by', 'marked_at', 'updated_at'])
+
+        counts = compute_session_counts(locked_session)
+        for k, v in counts.items():
+            setattr(locked_session, k, v)
+        locked_session.save(update_fields=list(counts.keys()))
+
+        return record
+
+
+def mark_all(session: AttendanceSession, status: str, actor) -> int:
+    """Bulk mark all students in an OPEN session per Section 4.4.
+
+    EXCUSED is not allowed in bulk. Updates session counters and audits.
+    """
+    if session.status != SessionStatus.OPEN:
+        raise ValidationError("Cannot bulk mark a submitted attendance session.")
+
+    check_can_take_attendance(actor, session.section, session.date)
+
+    if status == AttendanceStatus.EXCUSED:
+        raise ValidationError("EXCUSED status is not allowed for bulk marking. Excused attendance requires an individual note.")
+
+    if status not in (AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.LATE):
+        raise ValidationError(f"Invalid status for bulk marking: {status}")
+
+    with transaction.atomic():
+        locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
+        if locked_session.status != SessionStatus.OPEN:
+            raise ValidationError("Cannot bulk mark a submitted attendance session.")
+
+        now = timezone.now()
+        affected = AttendanceRecord.objects.filter(session=locked_session).update(
+            status=status,
+            marked_by=actor,
+            marked_at=now,
+            updated_at=now
+        )
+
+        counts = compute_session_counts(locked_session)
+        for k, v in counts.items():
+            setattr(locked_session, k, v)
+        locked_session.save(update_fields=list(counts.keys()))
+
+        record_audit_event(
+            actor=actor,
+            event_type="attendance.mark_all",
+            object_type="AttendanceSession",
+            object_id=str(locked_session.pk),
+            metadata={
+                "status": status,
+                "affected_count": affected,
+            }
+        )
+
+        return affected
+
+
+def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession, str]:
+    """Submit an attendance session per Section 4.5.
+
+    Row-locks session.
+    If already SUBMITTED, returns cleanly with message (safe for concurrent clicks).
+    Validates records (e.g. EXCUSED must have a note).
+    Recomputes counts and writes AuditEvent.
+    """
+    with transaction.atomic():
+        locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
+        if locked_session.status == SessionStatus.SUBMITTED:
+            return locked_session, "Attendance session has already been submitted."
+
+        check_can_take_attendance(actor, locked_session.section, locked_session.date)
+
+        # Validate records: ensure any EXCUSED has note
+        invalid_excused = AttendanceRecord.objects.filter(
+            session=locked_session,
+            status=AttendanceStatus.EXCUSED,
+        ).filter(models.Q(note__isnull=True) | models.Q(note__exact=''))
+        if invalid_excused.exists():
+            raise ValidationError("All students marked EXCUSED must have an explanatory note before submission.")
+
+        counts = compute_session_counts(locked_session)
+
+        # Check on_behalf
+        cta = ClassTeacherAssignment.objects.filter(
+            section=locked_session.section,
+            is_active=True,
+            start_date__lte=locked_session.date
+        ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=locked_session.date)).select_related('staff__user').first()
+        is_class_teacher = (cta is not None and cta.staff.user_id == actor.id)
+        on_behalf = not is_class_teacher
+
+        for k, v in counts.items():
+            setattr(locked_session, k, v)
+
+        locked_session.status = SessionStatus.SUBMITTED
+        locked_session.submitted_by = actor
+        locked_session.submitted_at = timezone.now()
+        locked_session.on_behalf = on_behalf
+        locked_session.save()
+
+        record_audit_event(
+            actor=actor,
+            event_type="attendance.session_submitted",
+            object_type="AttendanceSession",
+            object_id=str(locked_session.pk),
+            metadata={
+                "date": str(locked_session.date),
+                "section_id": str(locked_session.section_id),
+                "section_name": locked_session.section.name,
+                "on_behalf": on_behalf,
+                **counts
+            }
+        )
+
+        return locked_session, "Attendance submitted successfully."
+
+
+# --- CLOSURE SERVICES (Section 2.9, 4.7) ---
 
 def create_closure(
     start_date: datetime.date,
@@ -16,11 +391,7 @@ def create_closure(
     actor=None,
     ip_address: Optional[str] = None
 ) -> SchoolClosure:
-    """Create a new SchoolClosure per Section 2.9 and 4.7.
-
-    A closure cannot be created over dates on which a SUBMITTED session
-    already exists for an affected section (the service lists conflicts and refuses).
-    """
+    """Create a new SchoolClosure per Section 2.9 and 4.7."""
     if end_date < start_date:
         raise ValidationError("End date cannot be earlier than start date.")
 
@@ -29,7 +400,6 @@ def create_closure(
 
     reason = reason.strip()
 
-    # Conflict check: submitted sessions on affected dates
     conflicts_qs = AttendanceSession.objects.filter(
         status=SessionStatus.SUBMITTED,
         date__gte=start_date,
@@ -82,11 +452,7 @@ def update_closure(
     actor=None,
     ip_address: Optional[str] = None
 ) -> SchoolClosure:
-    """Update an existing SchoolClosure per Section 2.9 and 4.7.
-
-    A closure cannot be extended over dates on which a SUBMITTED session
-    already exists for an affected section.
-    """
+    """Update an existing SchoolClosure per Section 2.9 and 4.7."""
     new_start = start_date if start_date is not None else closure.start_date
     new_end = end_date if end_date is not None else closure.end_date
     new_shift = shift if shift is not ... else closure.shift
@@ -98,7 +464,6 @@ def update_closure(
     if not new_reason:
         raise ValidationError("Closure reason is required.")
 
-    # Conflict check if dates or shift are changed
     if new_start != closure.start_date or new_end != closure.end_date or new_shift != closure.shift:
         conflicts_qs = AttendanceSession.objects.filter(
             status=SessionStatus.SUBMITTED,
@@ -154,7 +519,7 @@ def deactivate_closure(
     actor=None,
     ip_address: Optional[str] = None
 ) -> SchoolClosure:
-    """Deactivate a SchoolClosure per Section 2.9 (closures are ended/reduced, never hard deleted)."""
+    """Deactivate a SchoolClosure per Section 2.9."""
     with transaction.atomic():
         closure.is_active = False
         closure.save()
