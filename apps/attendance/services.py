@@ -11,6 +11,7 @@ from apps.attendance.models import (
     SchoolClosure,
     AttendanceSession,
     AttendanceRecord,
+    AttendanceCorrection,
     AttendanceStatus,
     SessionStatus,
 )
@@ -379,6 +380,114 @@ def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession
         )
 
         return locked_session, "Attendance submitted successfully."
+
+
+def correct_record(
+    record: AttendanceRecord,
+    new_status: str,
+    new_note: str,
+    reason: str,
+    actor
+) -> AttendanceCorrection:
+    """Correct an existing attendance record per Section 4.6.
+
+    Allowed for the class teacher inside the ATTENDANCE_TEACHER_EDIT_DAYS window
+    and for Admin/Head Teacher at any time within the academic year.
+    Requires a non-blank reason.
+    Atomically locks session, writes AttendanceCorrection row, updates record and
+    session counts, and writes AuditEvent.
+    A correction that changes nothing is rejected.
+    """
+    if not actor or not actor.is_authenticated:
+        raise PermissionDenied("Authentication required to correct attendance.")
+
+    if not reason or not reason.strip():
+        raise ValidationError("A reason is required to correct attendance records.")
+
+    reason = reason.strip()
+
+    if new_status not in AttendanceStatus.values:
+        raise ValidationError(f"Invalid attendance status: {new_status}")
+
+    new_note_clean = (new_note or '').strip()
+    if new_status == AttendanceStatus.EXCUSED and not new_note_clean:
+        raise ValidationError("Excused attendance requires an explanatory note.")
+
+    # A correction that changes nothing is rejected
+    if record.status == new_status and (record.note or '').strip() == new_note_clean:
+        raise ValidationError("Correction rejected: no change made to status or note.")
+
+    session = record.session
+    year = session.section.academic_year
+    today = get_today()
+
+    if session.date < year.start_date or session.date > year.end_date:
+        raise ValidationError(f"Attendance date {session.date} is outside the academic year.")
+
+    roles = set(actor.roles.values_list('code', flat=True)) if hasattr(actor, 'roles') else set()
+    is_admin_or_ht = actor.is_superuser or RoleCode.ADMIN in roles or RoleCode.HEAD_TEACHER in roles
+
+    if not is_admin_or_ht:
+        if RoleCode.TEACHER in roles:
+            cta = ClassTeacherAssignment.objects.filter(
+                section=session.section,
+                staff__user=actor,
+                is_active=True,
+                start_date__lte=session.date
+            ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=session.date)).first()
+            if not cta:
+                raise PermissionDenied("Only the designated class teacher, Admin, or Head Teacher can correct attendance.")
+
+            edit_days = getattr(settings, 'ATTENDANCE_TEACHER_EDIT_DAYS', 2)
+            earliest_allowed = today - datetime.timedelta(days=edit_days)
+            if session.date < earliest_allowed:
+                raise PermissionDenied(f"Teacher edit window of {edit_days} days has expired for date {session.date}.")
+        else:
+            raise PermissionDenied("You do not have permission to correct attendance.")
+
+    with transaction.atomic():
+        locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
+        locked_record = AttendanceRecord.objects.select_for_update().get(pk=record.pk)
+
+        old_status = locked_record.status
+        old_note = locked_record.note
+
+        correction = AttendanceCorrection.objects.create(
+            record=locked_record,
+            old_status=old_status,
+            new_status=new_status,
+            old_note=old_note,
+            new_note=new_note_clean,
+            reason=reason,
+            actor=actor
+        )
+
+        locked_record.status = new_status
+        locked_record.note = new_note_clean
+        locked_record.save(update_fields=['status', 'note', 'updated_at'])
+
+        counts = compute_session_counts(locked_session)
+        for k, v in counts.items():
+            setattr(locked_session, k, v)
+        locked_session.save(update_fields=list(counts.keys()))
+
+        record_audit_event(
+            actor=actor,
+            event_type="attendance.record_corrected",
+            object_type="AttendanceRecord",
+            object_id=str(locked_record.pk),
+            metadata={
+                "session_id": str(locked_session.pk),
+                "student_id": str(locked_record.student_id),
+                "old_status": old_status,
+                "new_status": new_status,
+                "reason": reason,
+                "correction_id": str(correction.pk),
+                **counts
+            }
+        )
+
+        return correction
 
 
 # --- CLOSURE SERVICES (Section 2.9, 4.7) ---

@@ -46,8 +46,42 @@ def can_rollback_promotion(promotion_run):
     return (len(reasons) == 0), reasons
 
 
+_PROFILE_TABS = []
 
-# Allowed Status Transitions Map
+
+def register_profile_tab(code, label, url_name, permission_check, order=100):
+    """Register a dynamic profile tab for the student detail view per Section 9.3."""
+    for idx, tab in enumerate(_PROFILE_TABS):
+        if tab['code'] == code:
+            _PROFILE_TABS[idx] = {
+                'code': code,
+                'label': label,
+                'url_name': url_name,
+                'permission_check': permission_check,
+                'order': order,
+            }
+            return
+    _PROFILE_TABS.append({
+        'code': code,
+        'label': label,
+        'url_name': url_name,
+        'permission_check': permission_check,
+        'order': order,
+    })
+    _PROFILE_TABS.sort(key=lambda t: t['order'])
+
+
+def get_registered_profile_tabs(user, student):
+    """Retrieve registered profile tabs permitted for the given user and student."""
+    visible = []
+    for tab in _PROFILE_TABS:
+        try:
+            if tab['permission_check'](user, student):
+                visible.append(tab)
+        except Exception:
+            pass
+    return visible
+
 ALLOWED_STATUS_TRANSITIONS = {
     StudentStatus.APPLICANT: [StudentStatus.ACTIVE, StudentStatus.WITHDRAWN],
     StudentStatus.ACTIVE: [StudentStatus.SUSPENDED, StudentStatus.TRANSFERRED, StudentStatus.GRADUATED, StudentStatus.WITHDRAWN],

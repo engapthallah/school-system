@@ -25,7 +25,7 @@ from apps.students.services import (
     create_parent_account_for_guardian, save_student_applicant,
     confirm_student_admission, generate_students_csv_export, update_student_status,
     upload_student_document, replace_student_document, archive_student_document,
-    upload_student_photo, sanitize_filename
+    upload_student_photo, sanitize_filename, get_registered_profile_tabs
 )
 
 
@@ -283,6 +283,7 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         context['active_documents'] = active_docs
         context['archived_documents'] = archived_docs
         context['document_types'] = StudentDocument.DOCUMENT_TYPES
+        context['registered_tabs'] = get_registered_profile_tabs(user, student)
         return context
 
 
