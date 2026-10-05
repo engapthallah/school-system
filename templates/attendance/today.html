@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block title %}Daily Attendance: My Classes - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-white flex items-center gap-3">
+        My Attendance Registers
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
+          {{ selected_date|date:"l, M d" }}
+        </span>
+      </h1>
+      <p class="text-xs text-slate-400 mt-1">
+        Take daily registers for your assigned class sections and view attendance across your subject classes.
+      </p>
+    </div>
+
+    <!-- Date selector -->
+    <div class="flex items-center gap-2 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl">
+      <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+      <input type="date"
+             value="{{ selected_date|date:'Y-m-d' }}"
+             onchange="window.location.href = '{% url 'attendance:today' %}?date=' + this.value"
+             class="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer">
+    </div>
+  </div>
+
+  <!-- Closure / Non-teaching notices -->
+  {% if closure %}
+  <div class="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl flex items-center gap-3 text-xs text-rose-300">
+    <svg class="w-5 h-5 flex-shrink-0 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+    <div>
+      <span class="font-bold">Official School Closure:</span> {{ closure.reason }}
+      {% if closure.shift %}({{ closure.shift.name }} Shift){% else %}(All Shifts){% endif %}
+    </div>
+  </div>
+  {% elif not is_teaching_day %}
+  <div class="p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex items-center gap-3 text-xs text-amber-300">
+    <svg class="w-5 h-5 flex-shrink-0 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    <div>
+      <span class="font-bold">Non-Teaching Day:</span> This date is not scheduled as a teaching day in the school calendar.
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Class Sections (Where user is Class Teacher) -->
+  <div class="space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+      <h2 class="text-sm font-bold text-slate-200 uppercase tracking-wider">
+        My Class Sections (Class Teacher)
+      </h2>
+      <span class="text-xs text-slate-500">{{ class_sections|length }} Assigned</span>
+    </div>
+
+    {% if class_sections %}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {% for item in class_sections %}
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-4 hover:border-slate-700 transition">
+        <div class="flex justify-between items-start">
+          <div>
+            <h3 class="text-base font-bold text-white">{{ item.section.grade_level.name }} — {{ item.section.name }}</h3>
+            <span class="text-xs text-slate-400">{{ item.section.shift.name }} Shift • {{ item.enrolled_count }} Students</span>
+          </div>
+          {% if item.session and item.session.status == 'SUBMITTED' %}
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Submitted
+          </span>
+          {% elif item.session and item.session.status == 'DRAFT' %}
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> In Progress
+          </span>
+          {% else %}
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+            Not Started
+          </span>
+          {% endif %}
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <a href="{% url 'attendance:section_report' section_id=item.section.id %}" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
+            View Section Report
+          </a>
+          <a href="{% url 'attendance:take' section_id=item.section.id date_str=selected_date|date:'Y-m-d' %}"
+             class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/20 transition">
+            {% if item.session and item.session.status == 'SUBMITTED' %}
+              View Register
+            {% else %}
+              Take Attendance
+            {% endif %}
+          </a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500">
+      You are not currently assigned as a class teacher for any active section.
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Subject Sections (Where user is Subject Teacher) -->
+  <div class="space-y-4 pt-4">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+      <h2 class="text-sm font-bold text-slate-200 uppercase tracking-wider">
+        My Subject Sections (View Only)
+      </h2>
+      <span class="text-xs text-slate-500">{{ subject_sections|length }} Assigned</span>
+    </div>
+
+    {% if subject_sections %}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-950/60 uppercase text-[10px] text-slate-400 font-semibold border-b border-slate-800">
+          <tr>
+            <th class="px-4 py-3">Section</th>
+            <th class="px-4 py-3">Subject</th>
+            <th class="px-4 py-3">Class Teacher</th>
+            <th class="px-4 py-3">Status Today</th>
+            <th class="px-4 py-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/80">
+          {% for item in subject_sections %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-4 py-3 font-semibold text-slate-100">
+              {{ item.section.grade_level.name }} — {{ item.section.name }}
+            </td>
+            <td class="px-4 py-3 text-indigo-400">
+              {{ item.assignment.subject.name }}
+            </td>
+            <td class="px-4 py-3 text-slate-300">
+              {{ item.class_teacher.full_name|default:"Unassigned" }}
+            </td>
+            <td class="px-4 py-3">
+              {% if item.session and item.session.status == 'SUBMITTED' %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Submitted
+              </span>
+              {% else %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                Not Submitted
+              </span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-right">
+              <a href="{% url 'attendance:take' section_id=item.section.id date_str=selected_date|date:'Y-m-d' %}" class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium rounded-lg border border-slate-700 transition">
+                View Register
+              </a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500">
+      No subject teaching assignments found for your account.
+    </div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

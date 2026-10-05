@@ -1,0 +1,129 @@
+<tr id="row-{{ record.id }}" class="border-b border-slate-700/40 hover:bg-slate-800/40 transition">
+  <!-- Student Info -->
+  <td class="px-4 py-3">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-full bg-slate-700 text-indigo-300 font-bold flex items-center justify-center text-xs flex-shrink-0">
+        {{ record.student.first_name|first }}{{ record.student.last_name|first }}
+      </div>
+      <div>
+        <div class="font-medium text-slate-100 text-sm">{{ record.student.full_name }}</div>
+        <div class="text-xs text-slate-400 font-mono">{{ record.student.admission_number }}</div>
+      </div>
+    </div>
+  </td>
+
+  <!-- Attendance Status Controls / Badges -->
+  <td class="px-4 py-3">
+    {% if can_edit %}
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- Present Button -->
+      <button type="button"
+              hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
+              hx-target="#row-{{ record.id }}"
+              hx-swap="outerHTML"
+              hx-vals='{"student_id": "{{ record.student.id }}", "status": "PRESENT", "note": ""}'
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
+                     {% if record.status == 'PRESENT' %}bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
+        <span class="w-2 h-2 rounded-full {% if record.status == 'PRESENT' %}bg-white{% else %}bg-emerald-500{% endif %}"></span>
+        Present
+      </button>
+
+      <!-- Absent Button -->
+      <button type="button"
+              hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
+              hx-target="#row-{{ record.id }}"
+              hx-swap="outerHTML"
+              hx-vals='{"student_id": "{{ record.student.id }}", "status": "ABSENT", "note": ""}'
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
+                     {% if record.status == 'ABSENT' %}bg-rose-600 text-white shadow-sm ring-2 ring-rose-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
+        <span class="w-2 h-2 rounded-full {% if record.status == 'ABSENT' %}bg-white{% else %}bg-rose-500{% endif %}"></span>
+        Absent
+      </button>
+
+      <!-- Late Button -->
+      <button type="button"
+              hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
+              hx-target="#row-{{ record.id }}"
+              hx-swap="outerHTML"
+              hx-vals='{"student_id": "{{ record.student.id }}", "status": "LATE", "note": ""}'
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
+                     {% if record.status == 'LATE' %}bg-amber-600 text-white shadow-sm ring-2 ring-amber-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
+        <span class="w-2 h-2 rounded-full {% if record.status == 'LATE' %}bg-white{% else %}bg-amber-500{% endif %}"></span>
+        Late
+      </button>
+
+      <!-- Excused Button (toggles inline note form if needed) -->
+      <button type="button"
+              onclick="document.getElementById('excused-drawer-{{ record.id }}').classList.toggle('hidden')"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
+                     {% if record.status == 'EXCUSED' %}bg-purple-600 text-white shadow-sm ring-2 ring-purple-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
+        <span class="w-2 h-2 rounded-full {% if record.status == 'EXCUSED' %}bg-white{% else %}bg-purple-500{% endif %}"></span>
+        Excused
+      </button>
+    </div>
+
+    <!-- Inline Note Drawer for Excused / Medical notes -->
+    <div id="excused-drawer-{{ record.id }}" class="mt-2 {% if record.status != 'EXCUSED' and not record.note %}hidden{% endif %}">
+      <div class="flex items-center gap-2 max-w-md">
+        <input type="text"
+               name="note-input-{{ record.id }}"
+               id="note-input-{{ record.id }}"
+               value="{{ record.note }}"
+               placeholder="Reason / Note (Required for Excused)..."
+               class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500">
+        <button type="button"
+                hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
+                hx-target="#row-{{ record.id }}"
+                hx-swap="outerHTML"
+                hx-vals='{"student_id": "{{ record.student.id }}", "status": "EXCUSED"}'
+                hx-include="#note-input-{{ record.id }}"
+                onclick="this.setAttribute('hx-vals', JSON.stringify({student_id: '{{ record.student.id }}', status: 'EXCUSED', note: document.getElementById('note-input-{{ record.id }}').value}))"
+                class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-lg transition">
+          Save Excused
+        </button>
+      </div>
+    </div>
+
+    {% else %}
+    <!-- Submitted / Read-Only View -->
+    <div class="flex items-center gap-3">
+      {% if record.status == 'PRESENT' %}
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Present
+      </span>
+      {% elif record.status == 'ABSENT' %}
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
+        <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Absent
+      </span>
+      {% elif record.status == 'LATE' %}
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Late
+      </span>
+      {% elif record.status == 'EXCUSED' %}
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+        <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span> Excused
+      </span>
+      {% endif %}
+
+      {% if record.note and can_view_notes %}
+      <span class="text-xs text-slate-400 italic">"{{ record.note }}"</span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </td>
+
+  <!-- Actions (Corrections post-submission) -->
+  <td class="px-4 py-3 text-right">
+    {% if can_correct and not can_edit %}
+    <button type="button"
+            onclick="openCorrectionModal('{{ record.id }}', '{{ record.student.full_name|escapejs }}', '{{ record.status }}', '{{ record.note|escapejs }}')"
+            class="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition">
+      Correct
+    </button>
+    {% endif %}
+  </td>
+</tr>
+
+{% if counters %}
+{% include "attendance/_take_counters.html" %}
+{% endif %}

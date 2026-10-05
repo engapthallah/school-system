@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+
+{% block title %}Daily Register: {{ section.name }} ({{ target_date|date:"M d, Y" }}) - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6">
+
+  <!-- Header & Navigation -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm">
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div>
+        <div class="flex items-center gap-3">
+          <a href="{% url 'attendance:today' %}" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+          </a>
+          <div>
+            <h1 class="text-xl font-bold text-white flex items-center gap-2">
+              {{ section.grade_level.name }} — {{ section.name }}
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                {{ section.shift.name }} Shift
+              </span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Class Teacher: <span class="text-slate-200 font-medium">{% if active_class_teacher %}{{ active_class_teacher.full_name }}{% else %}Unassigned{% endif %}</span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Date Switcher -->
+      <div class="flex items-center gap-2 bg-slate-950/60 p-1.5 rounded-xl border border-slate-800">
+        {% if previous_date %}
+        <a href="{% url 'attendance:take' section_id=section.id date_str=previous_date|date:'Y-m-d' %}"
+           class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+           title="Previous Teaching Day">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        </a>
+        {% else %}
+        <span class="p-2 rounded-lg text-slate-600 cursor-not-allowed">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        </span>
+        {% endif %}
+
+        <div class="flex items-center gap-2 px-3 py-1">
+          <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          <input type="date"
+                 value="{{ target_date|date:'Y-m-d' }}"
+                 onchange="window.location.href = '{% url 'attendance:take' section_id=section.id date_str='1970-01-01' %}'.replace('1970-01-01', this.value)"
+                 class="bg-transparent text-sm font-semibold text-slate-200 focus:outline-none cursor-pointer">
+        </div>
+
+        {% if next_date %}
+        <a href="{% url 'attendance:take' section_id=section.id date_str=next_date|date:'Y-m-d' %}"
+           class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+           title="Next Teaching Day">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        {% else %}
+        <span class="p-2 rounded-lg text-slate-600 cursor-not-allowed">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </span>
+        {% endif %}
+      </div>
+
+      <!-- Status Badge & Section Report Link -->
+      <div class="flex items-center gap-3">
+        {% if session and session.status == 'SUBMITTED' %}
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          Submitted by {{ session.submitted_by.get_full_name|default:session.submitted_by.phone_number }}
+        </span>
+        {% elif session and session.status == 'DRAFT' %}
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          Draft / In Progress
+        </span>
+        {% else %}
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+          Not Started
+        </span>
+        {% endif %}
+
+        <a href="{% url 'attendance:section_report' section_id=section.id %}" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition">
+          Report
+        </a>
+      </div>
+    </div>
+
+    <!-- Warnings / Notices -->
+    {% if closure %}
+    <div class="mt-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-300 flex items-center gap-2">
+      <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      <span><strong>School Closure:</strong> {{ closure.reason }} (Shift: {{ closure.shift.name|default:"All Shifts" }})</span>
+    </div>
+    {% elif not is_teaching_day %}
+    <div class="mt-4 p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-300 flex items-center gap-2">
+      <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      <span><strong>Non-Teaching Day:</strong> This day is not marked as a teaching day in the school calendar.</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Live Sticky Counters Bar -->
+  <div class="sticky top-2 z-20">
+    {% include "attendance/_take_counters.html" %}
+  </div>
+
+  <!-- Action Bar (for editable registers) -->
+  {% if can_edit %}
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+    <div class="flex items-center gap-2">
+      <button type="button"
+              hx-post="{% url 'attendance:mark_all' section_id=section.id date_str=date_str %}"
+              hx-vals='{"status": "PRESENT"}'
+              hx-target="#roster-table-container"
+              hx-swap="outerHTML"
+              class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+        Mark All Present
+      </button>
+
+      <button type="button"
+              hx-post="{% url 'attendance:mark_all' section_id=section.id date_str=date_str %}"
+              hx-vals='{"status": "ABSENT"}'
+              hx-target="#roster-table-container"
+              hx-swap="outerHTML"
+              class="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+        Mark All Absent
+      </button>
+
+      <button type="button"
+              hx-post="{% url 'attendance:refresh_roster' section_id=section.id date_str=date_str %}"
+              hx-target="#roster-table-container"
+              hx-swap="outerHTML"
+              class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl border border-slate-700 transition">
+        Refresh Roster
+      </button>
+    </div>
+
+    <div>
+      {% if can_submit %}
+      <button type="button"
+              onclick="document.getElementById('submit-modal').classList.remove('hidden')"
+              class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/30 transition flex items-center gap-2">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+        Submit Attendance Register
+      </button>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Main Roster Table Container -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+    {% include "attendance/_take_roster_table.html" %}
+  </div>
+
+</div>
+
+<!-- Submit Confirmation Modal -->
+<div id="submit-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm hidden">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full mx-4 shadow-2xl space-y-4">
+    <div class="flex items-center gap-3">
+      <div class="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      </div>
+      <div>
+        <h3 class="text-base font-bold text-white">Submit Attendance Register</h3>
+        <p class="text-xs text-slate-400 mt-0.5">{{ section.name }} — {{ target_date|date:"F d, Y" }}</p>
+      </div>
+    </div>
+    <p class="text-xs text-slate-300 leading-relaxed">
+      Are you sure you want to submit this attendance register? Once submitted, the register is locked. Any subsequent changes will require an audited correction record with a documented reason.
+    </p>
+    <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+      <button type="button"
+              onclick="document.getElementById('submit-modal').classList.add('hidden')"
+              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition">
+        Cancel
+      </button>
+      <form method="post" action="{% url 'attendance:submit' section_id=section.id date_str=date_str %}">
+        {% csrf_token %}
+        <button type="submit"
+                class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-md transition">
+          Confirm Submission
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Formal Correction Modal (Post-Submission) -->
+<div id="correction-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm hidden">
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full mx-4 shadow-2xl space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div>
+        <h3 class="text-base font-bold text-white">Correct Attendance Record</h3>
+        <p id="correction-student-name" class="text-xs text-indigo-400 mt-0.5 font-medium"></p>
+      </div>
+      <button type="button" onclick="closeCorrectionModal()" class="text-slate-400 hover:text-white">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <form id="correction-form" method="post" action="">
+      {% csrf_token %}
+      <div class="space-y-4 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">New Attendance Status</label>
+          <select name="status" id="correction-status" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500">
+            <option value="PRESENT">Present</option>
+            <option value="ABSENT">Absent</option>
+            <option value="LATE">Late</option>
+            <option value="EXCUSED">Excused</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Note (Required if Excused)</label>
+          <input type="text" name="note" id="correction-note" placeholder="Doctor note, parent call, etc." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Reason for Correction <span class="text-rose-400">*</span></label>
+          <textarea name="reason" id="correction-reason" required rows="3" placeholder="Explain why this record is being modified post-submission..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeCorrectionModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-xl transition">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow transition">
+            Apply Correction
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openCorrectionModal(recordId, studentName, currentStatus, currentNote) {
+  document.getElementById('correction-student-name').innerText = studentName;
+  document.getElementById('correction-status').value = currentStatus;
+  document.getElementById('correction-note').value = currentNote || '';
+  document.getElementById('correction-reason').value = '';
+  document.getElementById('correction-form').action = '/attendance/record/' + recordId + '/correct/';
+  document.getElementById('correction-modal').classList.remove('hidden');
+}
+
+function closeCorrectionModal() {
+  document.getElementById('correction-modal').classList.add('hidden');
+}
+</script>
+{% endblock %}

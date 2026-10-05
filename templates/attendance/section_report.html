@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}Section Attendance Report: {{ section.name }} - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <div class="flex items-center gap-3">
+        <a href="{% url 'attendance:today' %}" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+        </a>
+        <div>
+          <h1 class="text-2xl font-bold text-white flex items-center gap-2">
+            {{ section.grade_level.name }} — {{ section.name }}
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              Attendance Report
+            </span>
+          </h1>
+          <p class="text-xs text-slate-400 mt-1">
+            Range: {{ start_date|date:"M d, Y" }} to {{ end_date|date:"M d, Y" }} • Shift: {{ section.shift.name }}
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export CSV button -->
+    {% if can_export %}
+    <div>
+      <a href="{% url 'attendance:section_report_csv' section_id=section.id %}?start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}"
+         class="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        Export CSV
+      </a>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Filter Bar -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
+    <form method="get" class="flex flex-wrap items-center gap-4 text-xs">
+      <div>
+        <label class="block font-semibold text-slate-400 uppercase tracking-wider mb-1">Start Date</label>
+        <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500">
+      </div>
+      <div>
+        <label class="block font-semibold text-slate-400 uppercase tracking-wider mb-1">End Date</label>
+        <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500">
+      </div>
+      <div class="flex items-end pt-5">
+        <button type="submit" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition">
+          Update Range
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Summary Stats -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Submitted Sessions</div>
+      <div class="text-2xl font-bold text-white mt-1">{{ total_sessions }}</div>
+    </div>
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Expected Days</div>
+      <div class="text-2xl font-bold text-white mt-1">{{ expected_dates|length }}</div>
+    </div>
+    <div class="bg-slate-900 border border-rose-500/20 rounded-2xl p-4 bg-rose-500/5">
+      <div class="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">Missing Days</div>
+      <div class="text-2xl font-bold text-rose-300 mt-1">{{ missing_dates|length }}</div>
+    </div>
+    <div class="bg-slate-900 border border-indigo-500/20 rounded-2xl p-4 bg-indigo-500/5">
+      <div class="text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">Enrolled Students</div>
+      <div class="text-2xl font-bold text-indigo-300 mt-1">{{ student_summaries|length }}</div>
+    </div>
+  </div>
+
+  <!-- Missing Attendance Alert Panel -->
+  {% if missing_dates %}
+  <div class="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-xs space-y-2">
+    <div class="font-bold text-rose-300 flex items-center gap-2">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      {{ missing_dates|length }} Teaching Days Missing Submitted Registers:
+    </div>
+    <div class="flex flex-wrap gap-2 pt-1">
+      {% for mdate in missing_dates %}
+      <a href="{% url 'attendance:take' section_id=section.id date_str=mdate|date:'Y-m-d' %}" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 border border-rose-500/30 text-rose-300 rounded-lg font-mono text-[11px] transition">
+        {{ mdate|date:"Y-m-d" }}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Student Breakdown Table -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+    <div class="p-4 border-b border-slate-800 flex justify-between items-center">
+      <h3 class="text-sm font-bold text-white">Student Attendance Records</h3>
+      <span class="text-xs text-slate-400">{{ student_summaries|length }} Students</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-950/60 uppercase text-[10px] text-slate-400 font-semibold border-b border-slate-800">
+          <tr>
+            <th class="px-4 py-3">Adm #</th>
+            <th class="px-4 py-3">Student Name</th>
+            <th class="px-4 py-3 text-center">Present</th>
+            <th class="px-4 py-3 text-center">Absent</th>
+            <th class="px-4 py-3 text-center">Late</th>
+            <th class="px-4 py-3 text-center">Excused</th>
+            <th class="px-4 py-3 text-center">Total Marked</th>
+            <th class="px-4 py-3 text-center">Rate</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/80">
+          {% for item in student_summaries %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-4 py-3 font-mono text-slate-400">{{ item.student.admission_number }}</td>
+            <td class="px-4 py-3 font-semibold text-slate-100">{{ item.student.full_name }}</td>
+            <td class="px-4 py-3 text-center font-mono text-emerald-400">{{ item.present }}</td>
+            <td class="px-4 py-3 text-center font-mono text-rose-400">{{ item.absent }}</td>
+            <td class="px-4 py-3 text-center font-mono text-amber-400">{{ item.late }}</td>
+            <td class="px-4 py-3 text-center font-mono text-purple-400">{{ item.excused }}</td>
+            <td class="px-4 py-3 text-center font-mono text-slate-300">{{ item.total_marked }}</td>
+            <td class="px-4 py-3 text-center font-bold">
+              {% if item.rate is not None %}
+              <span class="{% if item.rate >= 90 %}text-emerald-400{% elif item.rate >= 80 %}text-amber-400{% else %}text-rose-400{% endif %}">
+                {{ item.rate|floatformat:1 }}%
+              </span>
+              {% else %}
+              <span class="text-slate-600">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="8" class="px-4 py-8 text-center text-slate-500 text-xs">
+              No student records found in this range.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

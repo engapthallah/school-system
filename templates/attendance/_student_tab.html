@@ -1,0 +1,120 @@
+<div class="space-y-6">
+
+  <!-- Summary KPI Cards -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Total Marked</div>
+      <div class="text-xl font-bold text-white mt-1">{{ counters.total_sessions }}</div>
+    </div>
+    <div class="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">Present</div>
+      <div class="text-xl font-bold text-emerald-300 mt-1">{{ counters.present_count }}</div>
+    </div>
+    <div class="bg-rose-500/10 border border-rose-500/20 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">Absent</div>
+      <div class="text-xl font-bold text-rose-300 mt-1">{{ counters.absent_count }}</div>
+    </div>
+    <div class="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">Late</div>
+      <div class="text-xl font-bold text-amber-300 mt-1">{{ counters.late_count }}</div>
+    </div>
+    <div class="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-purple-400 uppercase tracking-wider">Excused</div>
+      <div class="text-xl font-bold text-purple-300 mt-1">{{ counters.excused_count }}</div>
+    </div>
+    <div class="bg-indigo-500/10 border border-indigo-500/20 rounded-xl p-3 text-center">
+      <div class="text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">Rate</div>
+      <div class="text-xl font-bold text-indigo-300 mt-1">
+        {% if attendance_rate is not None %}{{ attendance_rate|floatformat:1 }}%{% else %}—{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Range Filter Form -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+    <form hx-get="{% url 'attendance:student_attendance_tab' student_id=student.id %}"
+          hx-target="#tab-panel-attendance"
+          hx-swap="innerHTML"
+          class="flex flex-wrap items-center gap-3 text-xs">
+      <div>
+        <label class="block font-semibold text-slate-400 uppercase tracking-wider mb-1">From</label>
+        <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-200 focus:outline-none focus:border-indigo-500">
+      </div>
+      <div>
+        <label class="block font-semibold text-slate-400 uppercase tracking-wider mb-1">To</label>
+        <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-200 focus:outline-none focus:border-indigo-500">
+      </div>
+      <div class="flex items-end pt-4">
+        <button type="submit" class="px-3.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg transition">
+          Filter
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Day-by-Day Table -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+    <div class="p-3 border-b border-slate-800 flex justify-between items-center text-xs">
+      <span class="font-bold text-white">Daily Attendance Records</span>
+      <span class="text-slate-400">{{ records|length }} Records</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-950/60 uppercase text-[10px] text-slate-400 font-semibold border-b border-slate-800">
+          <tr>
+            <th class="px-4 py-3">Date</th>
+            <th class="px-4 py-3">Day</th>
+            <th class="px-4 py-3">Status</th>
+            <th class="px-4 py-3">Note</th>
+            <th class="px-4 py-3 text-right">Section</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/80">
+          {% for r in records %}
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-4 py-3 font-mono font-medium text-slate-200">
+              {{ r.session.date|date:"Y-m-d" }}
+            </td>
+            <td class="px-4 py-3 text-slate-400">
+              {{ r.session.date|date:"l" }}
+            </td>
+            <td class="px-4 py-3">
+              {% if r.status == 'PRESENT' %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Present
+              </span>
+              {% elif r.status == 'ABSENT' %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Absent
+              </span>
+              {% elif r.status == 'LATE' %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Late
+              </span>
+              {% elif r.status == 'EXCUSED' %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span> Excused
+              </span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-slate-300 italic">
+              {{ r.note|default:"—" }}
+            </td>
+            <td class="px-4 py-3 text-right text-slate-400">
+              {{ r.session.section.name }}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="5" class="px-4 py-8 text-center text-slate-500 text-xs">
+              No attendance records recorded for this student.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>

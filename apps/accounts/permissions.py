@@ -38,6 +38,15 @@ class PermissionCode:
     TIMETABLE_CONFIGURE = 'timetable.configure'
     TIMETABLE_VIEW_OWN = 'timetable.view_own'
 
+    ATTENDANCE_TAKE = 'attendance.take'
+    ATTENDANCE_TAKE_ON_BEHALF = 'attendance.take_on_behalf'
+    ATTENDANCE_VIEW_SECTION = 'attendance.view_section'
+    ATTENDANCE_VIEW_ALL = 'attendance.view_all'
+    ATTENDANCE_CORRECT = 'attendance.correct'
+    ATTENDANCE_CONFIGURE = 'attendance.configure'
+    ATTENDANCE_EXPORT = 'attendance.export'
+    ATTENDANCE_VIEW_NOTES = 'attendance.view_notes'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
@@ -46,17 +55,20 @@ ROLE_PERMISSIONS = {
         'view_promotion_history', 'manage_promotion', 'execute_promotion', 'set_current_academic_year',
         'shifts.manage', 'staff.view', 'staff.manage', 'assignments.view', 'assignments.manage', 'staff.export',
         'timetable.view', 'timetable.manage', 'timetable.configure', 'timetable.view_own',
+        'attendance.take_on_behalf', 'attendance.view_all', 'attendance.correct', 'attendance.configure',
+        'attendance.export', 'attendance.view_notes', 'attendance.view_section', 'attendance.take',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
         'staff.view_own', 'timetable.view_own',
+        'attendance.take', 'attendance.correct', 'attendance.view_notes', 'attendance.view_section',
     ],
     RoleCode.ACCOUNTANT: [
         'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'
     ],
     RoleCode.REGISTRAR: [
         'view_dashboard', 'view_academics', 'manage_students', 'view_students', 'manage_guardians', 'view_guardians', 'manage_enrollments',
-        'view_promotion_history',
+        'view_promotion_history', 'attendance.view_all', 'attendance.view_section',
     ],
     RoleCode.PARENT: [
         'view_dashboard', 'view_child_records', 'view_child_attendance', 'pay_fees'

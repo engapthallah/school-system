@@ -82,6 +82,23 @@ def site_context(request):
             'icon': 'timetable',
         })
 
+    # 8. Attendance (Admin, Head Teacher, Registrar -> dashboard; Teachers with active assignments -> today)
+    if user_has_permission(user, 'attendance.view_all'):
+        nav_items.append({
+            'title': 'Attendance',
+            'url_name': 'attendance:dashboard',
+            'icon': 'attendance',
+        })
+    elif user_has_permission(user, 'attendance.take') or user_has_permission(user, 'attendance.view_section'):
+        from apps.staff.selectors import get_assigned_section_ids_for_teacher
+        assigned_sections = get_assigned_section_ids_for_teacher(user)
+        if assigned_sections:
+            nav_items.append({
+                'title': 'Attendance',
+                'url_name': 'attendance:today',
+                'icon': 'attendance',
+            })
+
     # 8. Teacher My classes, My timetable & My profile (Teachers who have a linked staff record)
     if RoleCode.TEACHER in user_roles and not (user.is_superuser or RoleCode.ADMIN in user_roles or RoleCode.HEAD_TEACHER in user_roles):
         from apps.staff.selectors import get_staff_member_by_user
