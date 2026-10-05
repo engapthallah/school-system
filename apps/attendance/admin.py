@@ -1,7 +1,10 @@
 from django.contrib import admin
 from simple_history.admin import SimpleHistoryAdmin
 
-from .models import SchoolClosure, AttendanceSession, AttendanceRecord, AttendanceCorrection
+from .models import (
+    SchoolClosure, AttendanceSession, AttendanceRecord, AttendanceCorrection,
+    StaffAttendanceSession, StaffAttendanceRecord, StaffAttendanceCorrection
+)
 
 
 class ReadOnlyAdminMixin:
@@ -54,3 +57,31 @@ class AttendanceCorrectionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_filter = ('old_status', 'new_status')
     search_fields = ('reason', 'actor__username')
     ordering = ('-created_at',)
+
+
+@admin.register(StaffAttendanceSession)
+class StaffAttendanceSessionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'shift', 'date', 'status', 'is_special_day',
+        'roster_count', 'present_count', 'late_count', 'absent_count',
+        'excused_count', 'on_leave_count', 'unmarked_count'
+    )
+    list_filter = ('status', 'shift', 'is_special_day', 'date')
+    ordering = ('-date', 'shift')
+
+
+@admin.register(StaffAttendanceRecord)
+class StaffAttendanceRecordAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('session', 'staff', 'status', 'check_in_time', 'marked_by', 'marked_at')
+    list_filter = ('status', 'session__shift', 'session__date')
+    search_fields = ('staff__first_name', 'staff__last_name', 'staff__staff_number')
+    ordering = ('-marked_at',)
+
+
+@admin.register(StaffAttendanceCorrection)
+class StaffAttendanceCorrectionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('record', 'old_status', 'new_status', 'actor', 'created_at')
+    list_filter = ('old_status', 'new_status')
+    search_fields = ('reason', 'actor__username')
+    ordering = ('-created_at',)
+

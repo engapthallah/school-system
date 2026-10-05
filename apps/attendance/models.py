@@ -196,3 +196,12 @@ class AttendanceCorrection(models.Model):
 
     def delete(self, *args, **kwargs):
         raise PermissionError("AttendanceCorrection records are append-only and cannot be deleted.")
+
+
+# Import staff attendance models so Django registers them
+from .staff_models import (  # noqa: F401
+    StaffAttendanceStatus,
+    StaffAttendanceSession,
+    StaffAttendanceRecord,
+    StaffAttendanceCorrection,
+)
