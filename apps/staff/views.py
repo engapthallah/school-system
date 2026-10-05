@@ -32,7 +32,8 @@ from apps.staff.services import (
     assign_class_teacher, assign_subject_teacher,
     assign_class_teacher_to_all_subjects, end_assignment,
     preview_and_copy_assignments, DuplicateStaffError,
-    get_teacher_today_schedule_from_registry
+    get_teacher_today_schedule_from_registry,
+    get_registered_staff_profile_tabs
 )
 from apps.staff.selectors import (
     get_staff_member_by_id, get_staff_member_by_user,
@@ -278,7 +279,8 @@ class StaffProfileView(View):
             'status_changes': status_changes,
             'change_history': change_history,
             'roles_choices': [r for r in RoleCode.CHOICES if r[0] != RoleCode.PARENT],
-            'temp_password': request.session.pop('temp_staff_password', None)
+            'temp_password': request.session.pop('temp_staff_password', None),
+            'registered_tabs': get_registered_staff_profile_tabs(user, staff),
         }
         return render(request, self.template_name, context)
 

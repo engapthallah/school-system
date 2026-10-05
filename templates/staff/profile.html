@@ -83,6 +83,9 @@
     {% if is_admin or is_head_teacher %}
     <button @click="tab = 'history'" :class="tab === 'history' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Change History</button>
     {% endif %}
+    {% for rtab in registered_tabs %}
+    <button @click="tab = '{{ rtab.code }}'" :class="tab === '{{ rtab.code }}' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">{{ rtab.label }}</button>
+    {% endfor %}
   </div>
 
   <!-- TAB 1: Overview -->
@@ -364,6 +367,15 @@
     </div>
   </div>
   {% endif %}
+
+  <!-- REGISTERED TABS (e.g. Attendance) -->
+  {% for rtab in registered_tabs %}
+  <div x-show="tab === '{{ rtab.code }}'" class="space-y-6" style="display: none;">
+    <div hx-get="{% url rtab.url_name pk=staff.id %}" hx-trigger="intersect once" hx-swap="innerHTML">
+      <div class="p-8 text-center text-slate-500">Loading {{ rtab.label }}...</div>
+    </div>
+  </div>
+  {% endfor %}
 
   <!-- MODALS -->
 

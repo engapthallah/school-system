@@ -20,6 +20,40 @@ from apps.staff.models import (
 _SUBJECT_ASSIGNMENT_LISTENERS = []
 _STAFF_CHANGE_BLOCKERS = []
 _TEACHER_TODAY_SCHEDULE_PROVIDERS = []
+_STAFF_PROFILE_TABS = []
+
+
+def register_staff_profile_tab(code, label, url_name, permission_check, order=100):
+    """
+    Registers a profile tab to be dynamically rendered on the staff profile.
+    - code: str identifier
+    - label: str display label
+    - url_name: str URL pattern name accepting pk=staff.id
+    - permission_check: callable(user, staff) -> bool
+    - order: int sorting order
+    """
+    global _STAFF_PROFILE_TABS
+    _STAFF_PROFILE_TABS = [t for t in _STAFF_PROFILE_TABS if t['code'] != code]
+    _STAFF_PROFILE_TABS.append({
+        'code': code,
+        'label': label,
+        'url_name': url_name,
+        'permission_check': permission_check,
+        'order': order,
+    })
+    _STAFF_PROFILE_TABS.sort(key=lambda t: t['order'])
+
+
+def get_registered_staff_profile_tabs(user, staff):
+    """Returns the list of registered profile tabs permitted for (user, staff)."""
+    allowed = []
+    for tab in _STAFF_PROFILE_TABS:
+        try:
+            if tab['permission_check'](user, staff):
+                allowed.append(tab)
+        except Exception:
+            pass
+    return allowed
 
 
 def register_subject_assignment_listener(listener):
@@ -610,6 +644,15 @@ def archive_staff_member(staff, actor, reason, request=None):
 
     if staff.class_teacher_assignments.exists() or staff.subject_teacher_assignments.exists():
         raise ValidationError("Cannot archive a staff member who has assignment records.")
+
+    for blocker in _STAFF_CHANGE_BLOCKERS:
+        res = blocker('archive', staff=staff)
+        if isinstance(res, tuple) and len(res) == 2:
+            is_blocked, message = res
+            if is_blocked:
+                raise ValidationError(message)
+        elif isinstance(res, dict) and res.get('is_blocked'):
+            raise ValidationError(res.get('message', 'Cannot archive staff member.'))
 
     if not reason or not reason.strip():
         raise ValidationError({'reason': "A reason must be provided to archive a staff member."})
