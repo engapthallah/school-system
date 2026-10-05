@@ -518,11 +518,30 @@ def create_closure(
         conflicts_qs = conflicts_qs.filter(section__shift=shift)
 
     conflicts = list(conflicts_qs.select_related('section').order_by('date', 'section__name'))
-    if conflicts:
-        conflict_msgs = [f"{c.section.name} on {c.date}" for c in conflicts[:5]]
-        more = f" and {len(conflicts) - 5} more" if len(conflicts) > 5 else ""
+
+    from .models import StaffAttendanceSession
+    staff_conflicts_qs = StaffAttendanceSession.objects.filter(
+        status=SessionStatus.SUBMITTED,
+        date__gte=start_date,
+        date__lte=end_date
+    )
+    if shift is not None:
+        staff_conflicts_qs = staff_conflicts_qs.filter(shift=shift)
+
+    staff_conflicts = list(staff_conflicts_qs.select_related('shift').order_by('date', 'shift__name'))
+
+    conflict_msgs = []
+    for c in conflicts[:5]:
+        conflict_msgs.append(f"{c.section.name} on {c.date}")
+    for sc in staff_conflicts[:5]:
+        conflict_msgs.append(f"Staff ({sc.shift.name}) on {sc.date}")
+
+    total_conflicts = len(conflicts) + len(staff_conflicts)
+    if conflict_msgs:
+        displayed = conflict_msgs[:5]
+        more = f" and {total_conflicts - len(displayed)} more" if total_conflicts > len(displayed) else ""
         raise ValidationError(
-            f"Cannot create closure: submitted attendance sessions exist on affected dates: {', '.join(conflict_msgs)}{more}."
+            f"Cannot create closure: submitted attendance sessions exist on affected dates: {', '.join(displayed)}{more}."
         )
 
     with transaction.atomic():
@@ -583,11 +602,30 @@ def update_closure(
             conflicts_qs = conflicts_qs.filter(section__shift=new_shift)
 
         conflicts = list(conflicts_qs.select_related('section').order_by('date', 'section__name'))
-        if conflicts:
-            conflict_msgs = [f"{c.section.name} on {c.date}" for c in conflicts[:5]]
-            more = f" and {len(conflicts) - 5} more" if len(conflicts) > 5 else ""
+
+        from .models import StaffAttendanceSession
+        staff_conflicts_qs = StaffAttendanceSession.objects.filter(
+            status=SessionStatus.SUBMITTED,
+            date__gte=new_start,
+            date__lte=new_end
+        )
+        if new_shift is not None:
+            staff_conflicts_qs = staff_conflicts_qs.filter(shift=new_shift)
+
+        staff_conflicts = list(staff_conflicts_qs.select_related('shift').order_by('date', 'shift__name'))
+
+        conflict_msgs = []
+        for c in conflicts[:5]:
+            conflict_msgs.append(f"{c.section.name} on {c.date}")
+        for sc in staff_conflicts[:5]:
+            conflict_msgs.append(f"Staff ({sc.shift.name}) on {sc.date}")
+
+        total_conflicts = len(conflicts) + len(staff_conflicts)
+        if conflict_msgs:
+            displayed = conflict_msgs[:5]
+            more = f" and {total_conflicts - len(displayed)} more" if total_conflicts > len(displayed) else ""
             raise ValidationError(
-                f"Cannot update closure: submitted attendance sessions exist on affected dates: {', '.join(conflict_msgs)}{more}."
+                f"Cannot update closure: submitted attendance sessions exist on affected dates: {', '.join(displayed)}{more}."
             )
 
     with transaction.atomic():
