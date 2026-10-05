@@ -1,4 +1,5 @@
 import time
+import datetime
 import pytest
 from datetime import date, time as dtime
 from django.urls import reverse
@@ -612,4 +613,115 @@ def test_teacher_weekly_load_constant_queries(perf_setup):
         workloads = get_teacher_weekly_load(year)
     q_count = len(q_ctx.captured_queries)
     assert q_count <= 2, f"get_teacher_weekly_load used {q_count} queries (expected <= 2)"
+
+
+@pytest.mark.django_db
+def test_attendance_performance_constant_queries(perf_setup):
+    """
+    Ensures attendance reporting and selector endpoints maintain strict constant query budgets:
+    - school_day_dashboard <= 12
+    - section_day_view <= 8
+    - section_range_summary <= 8
+    - student_attendance <= 6
+    - concerns <= 8
+    """
+    from apps.attendance.models import AttendanceSession, AttendanceRecord, AttendanceStatus, SessionStatus
+    from apps.attendance.selectors import (
+        school_day_dashboard, section_day_view, section_range_summary,
+        student_attendance, concerns
+    )
+
+    year = perf_setup['year']
+    shift = perf_setup['shift_m']
+    admin = perf_setup['admin']
+
+    # Set up teaching days
+    for day in range(7):
+        TeachingDay.objects.update_or_create(weekday=day, defaults={'is_teaching': day in (0, 1, 2, 3, 4)})
+
+    gl = GradeLevel.objects.create(name="Grade 7", short_code="G7", order=7)
+    sec = Section.objects.create(name="7A", grade_level=gl, academic_year=year, shift=shift, capacity=40)
+
+    staff = StaffMember.objects.create(
+        staff_number="PERF-ATT-001",
+        first_name="Perf",
+        last_name="Teacher",
+        gender="MALE",
+        phone_number="+252618999999",
+        position=perf_setup['pos_teacher'],
+        hire_date=date(2026, 1, 1),
+        status=StaffStatus.ACTIVE
+    )
+
+    ClassTeacherAssignment.objects.create(
+        section=sec,
+        staff=staff,
+        is_active=True,
+        created_by=admin
+    )
+
+    # Students & enrollments
+    students = []
+    for i in range(10):
+        stu = Student.objects.create(
+            first_name=f"Stu{i}",
+            last_name="Test",
+            admission_number=f"ADM-PERF-{i}",
+            date_of_birth=date(2012, 1, 1),
+            gender="MALE",
+            status="ACTIVE"
+        )
+        Enrollment.objects.create(student=stu, section=sec, academic_year=year, start_date=date(2026, 9, 1), status="ENROLLED")
+        students.append(stu)
+
+    test_date = date(2026, 10, 5)
+
+    # Seed 3 submitted sessions across dates
+    for d_offset in range(3):
+        d = test_date - datetime.timedelta(days=d_offset * 7)
+        sess = AttendanceSession.objects.create(
+            section=sec,
+            date=d,
+            opened_by=admin,
+            status=SessionStatus.SUBMITTED,
+            roster_count=10,
+            present_count=8,
+            absent_count=1,
+            late_count=1,
+            excused_count=0
+        )
+        for stu in students:
+            AttendanceRecord.objects.create(
+                session=sess,
+                student=stu,
+                status=AttendanceStatus.PRESENT,
+                marked_by=admin
+            )
+
+    # 1. school_day_dashboard <= 12
+    with CaptureQueriesContext(connection) as q_ctx:
+        dash_data = school_day_dashboard(date=test_date)
+    assert len(q_ctx.captured_queries) <= 12, f"school_day_dashboard used {len(q_ctx.captured_queries)} queries (expected <= 12)"
+
+    # 2. section_day_view <= 8
+    with CaptureQueriesContext(connection) as q_ctx:
+        view_data = section_day_view(sec, test_date, requesting_user=admin)
+    assert len(q_ctx.captured_queries) <= 8, f"section_day_view used {len(q_ctx.captured_queries)} queries (expected <= 8)"
+
+    # 3. section_range_summary <= 8
+    start_d = test_date - datetime.timedelta(days=30)
+    with CaptureQueriesContext(connection) as q_ctx:
+        sum_data = section_range_summary(sec, start=start_d, end=test_date)
+    assert len(q_ctx.captured_queries) <= 8, f"section_range_summary used {len(q_ctx.captured_queries)} queries (expected <= 8)"
+
+    # 4. student_attendance <= 6
+    with CaptureQueriesContext(connection) as q_ctx:
+        stu_data = student_attendance(students[0], start=start_d, end=test_date, requesting_user=admin)
+    assert len(q_ctx.captured_queries) <= 6, f"student_attendance used {len(q_ctx.captured_queries)} queries (expected <= 6)"
+
+    # 5. concerns <= 8
+    with CaptureQueriesContext(connection) as q_ctx:
+        concerns_data = concerns(filters={'shift': shift.id})
+    assert len(q_ctx.captured_queries) <= 8, f"concerns used {len(q_ctx.captured_queries)} queries (expected <= 8)"
+
 

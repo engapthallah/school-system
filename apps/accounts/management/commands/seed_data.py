@@ -24,6 +24,11 @@ class Command(BaseCommand):
             action='store_true',
             help='Seeds 6 teaching days, standard shift period templates, grade subject weekly loads, and conflict-free timetable entries across sections.'
         )
+        parser.add_argument(
+            '--attendance-demo',
+            action='store_true',
+            help='Seeds submitted daily attendance registers across active sections for past teaching days, including closures and flagged concerns.'
+        )
 
     def handle(self, *args, **options):
         settings_module = getattr(settings, 'SETTINGS_MODULE', '') or ''
@@ -40,6 +45,10 @@ class Command(BaseCommand):
 
         if options.get('timetable_demo'):
             self.seed_timetable_demo()
+            return
+
+        if options.get('attendance_demo'):
+            self.seed_attendance_demo()
             return
 
         self.stdout.write(self.style.SUCCESS("Starting Phase 0 database seeding..."))
@@ -731,6 +740,146 @@ class Command(BaseCommand):
             f" - Total Weekly Loads Configured: {loads_count}\n"
             f" - Placed Timetable Entries: {total_entries}\n"
             f" - Sample Section '{sections[0].name if sections else 'N/A'}' Completeness: {sample_comp.get('completed_periods', 0)}/{sample_comp.get('target_periods', 0)} ({sample_comp.get('percentage', 0)}%)"
+        ))
+
+    def seed_attendance_demo(self):
+        import datetime
+        import random
+        from apps.academics.models import AcademicYear, Section, Shift
+        from apps.staff.models import ClassTeacherAssignment, StaffMember
+        from apps.students.models import Student, Enrollment
+        from apps.timetable.models import TeachingDay
+        from apps.attendance.models import SchoolClosure, AttendanceSession, AttendanceRecord, AttendanceStatus, SessionStatus
+        from apps.attendance.services import open_session, submit_session, create_closure
+        from apps.core.clock import get_today
+
+        self.stdout.write(self.style.SUCCESS("Starting Attendance demo seeding..."))
+
+        # Prerequisites check
+        if not TeachingDay.objects.filter(is_teaching=True).exists():
+            self.stdout.write("Prerequisites missing: running timetable demo seeding first...")
+            self.seed_timetable_demo()
+
+        admin_user = User.objects.filter(phone_number='+252615000001').first()
+        current_year = AcademicYear.objects.filter(is_current=True).first()
+        if not current_year:
+            current_year = AcademicYear.objects.order_by('-start_date').first()
+
+        today = get_today()
+        teaching_weekdays = set(TeachingDay.objects.filter(is_teaching=True).values_list('weekday', flat=True))
+
+        # 1. Seed 1 active school closure 5 days ago if not exists
+        closure_date = today - datetime.timedelta(days=5)
+        while closure_date.weekday() not in teaching_weekdays:
+            closure_date -= datetime.timedelta(days=1)
+
+        closure = SchoolClosure.objects.filter(start_date=closure_date, end_date=closure_date).first()
+        if not closure:
+            try:
+                closure = create_closure(
+                    start_date=closure_date,
+                    end_date=closure_date,
+                    reason="National Youth Holiday",
+                    actor=admin_user
+                )
+                self.stdout.write(f" - Created School Closure for {closure_date} ('{closure.reason}')")
+            except Exception as e:
+                self.stdout.write(f" - Note: Closure on {closure_date} already handled or conflicted: {e}")
+
+        # 2. Find past 20 teaching days up to yesterday (so today can be taken live)
+        past_teaching_days = []
+        curr = today - datetime.timedelta(days=1)
+        while len(past_teaching_days) < 20 and curr >= current_year.start_date:
+            if curr.weekday() in teaching_weekdays and curr != closure_date:
+                past_teaching_days.append(curr)
+            curr -= datetime.timedelta(days=1)
+        past_teaching_days.reverse()
+
+        # 3. Active sections with class teacher
+        ctas = ClassTeacherAssignment.objects.filter(
+            section__academic_year=current_year,
+            is_active=True
+        ).select_related('section', 'staff__user')
+
+        total_sessions_created = 0
+        notes_pool = [
+            "Medical checkup with pediatrician",
+            "Severe flu and fever, doctor advised bed rest",
+            "Dental extraction procedure",
+            "Urgent family travel out of district",
+            "Official sports representation tournament"
+        ]
+
+        for cta in ctas:
+            sec = cta.section
+            teacher_user = cta.staff.user or admin_user
+            students = list(Student.objects.filter(
+                enrollments__section=sec,
+                enrollments__status='ENROLLED',
+                is_archived=False
+            ).distinct())
+
+            if not students:
+                continue
+
+            for day_idx, t_day in enumerate(past_teaching_days):
+                session = AttendanceSession.objects.filter(section=sec, date=t_day).first()
+                if not session:
+                    try:
+                        session = open_session(sec, t_day, actor=teacher_user)
+                    except Exception:
+                        continue
+
+                if session.status != SessionStatus.SUBMITTED:
+                    # Apply realistic distributions
+                    for s_idx, student in enumerate(students):
+                        rec = AttendanceRecord.objects.filter(session=session, student=student).first()
+                        if not rec:
+                            continue
+
+                        # Student 0: Absent on last 4 teaching days (consecutive absence concern)
+                        if s_idx == 0 and day_idx >= len(past_teaching_days) - 4:
+                            rec.status = AttendanceStatus.ABSENT
+                            rec.note = ''
+                        # Student 1: Absent every 2nd day (low rate concern < 85%)
+                        elif s_idx == 1 and day_idx % 2 == 0:
+                            rec.status = AttendanceStatus.ABSENT
+                            rec.note = ''
+                        else:
+                            # 85% Present, 7% Late, 5% Absent, 3% Excused
+                            r_val = random.random()
+                            if r_val < 0.85:
+                                rec.status = AttendanceStatus.PRESENT
+                                rec.note = ''
+                            elif r_val < 0.92:
+                                rec.status = AttendanceStatus.LATE
+                                rec.note = ''
+                            elif r_val < 0.97:
+                                rec.status = AttendanceStatus.ABSENT
+                                rec.note = ''
+                            else:
+                                rec.status = AttendanceStatus.EXCUSED
+                                rec.note = random.choice(notes_pool)
+
+                        rec.save(update_fields=['status', 'note', 'updated_at'])
+
+                    try:
+                        submit_session(session, actor=teacher_user)
+                        total_sessions_created += 1
+                    except Exception:
+                        pass
+
+        total_submitted = AttendanceSession.objects.filter(
+            section__academic_year=current_year,
+            status=SessionStatus.SUBMITTED
+        ).count()
+
+        self.stdout.write(self.style.SUCCESS(
+            f"\nAttendance demo seeding completed successfully!\n"
+            f" - Past Teaching Days Seeded: {len(past_teaching_days)}\n"
+            f" - Total Submitted Registers: {total_submitted}\n"
+            f" - School Closures Active: {SchoolClosure.objects.filter(is_active=True).count()}\n"
+            f" - Flagged Concerns (Consecutive Absences & Low Rate): Seeded for live observation"
         ))
 
 

@@ -339,3 +339,50 @@ In a development environment (`DEBUG=True`), run the timetable demo seeder:
 .\.venv\Scripts\python.exe manage.py seed_data --timetable-demo
 ```
 This configures 6 teaching days, standard period templates across shifts, 88 subject weekly targets, and over 680 placed lesson entries. Navigate to `/timetable/` to explore.
+
+---
+
+## 11. Daily Student Attendance (Phase 2 Stage 3)
+
+The Daily Student Attendance module provides real-time, touch-friendly register taking, automated register completion tracking, historical reporting, and attendance early-warning alerts for students at risk.
+
+### 11.1 Core Business Rules & Guarantees
+- **One Register Per Section Per Day**: Enforced by a database unique constraint on `AttendanceSession(section, date)`.
+- **Role Ownership & Delegation**: Taken by the designated active class teacher (`ClassTeacherAssignment`). System Admin and Head Teacher can take on behalf anytime within the academic year with an audit trail.
+- **Four Standard Statuses**:
+  - `PRESENT`: Student is in class.
+  - `ABSENT`: Student is absent.
+  - `LATE`: Student arrived late (counts positively in attendance rate).
+  - `EXCUSED`: Excused absence (requires a non-blank medical/family note).
+- **Attendance Rate Formula**:
+  $$\text{Rate} = \frac{\text{PRESENT} + \text{LATE}}{\text{PRESENT} + \text{LATE} + \text{ABSENT} + \text{EXCUSED}} \times 100$$
+  Calculated strictly over **SUBMITTED** sessions. If no submitted sessions exist, the rate is `None` (displayed as `—`, never misleadingly as 0% or 100%).
+- **Date Validity Rules**: An attendance date must fall within the section's academic year, cannot be in the future, must be a scheduled teaching day (`TeachingDay.is_teaching = True`), and cannot coincide with an active `SchoolClosure` for the section's shift or all shifts.
+- **Teacher Edit Window**: Teachers can take registers and make adjustments within `ATTENDANCE_TEACHER_EDIT_DAYS` (default 2 days). Outside this window, records are locked for teachers.
+
+### 11.2 Append-Only Corrections & Database Triggers
+- **Post-Submission Locking**: Once submitted, direct inline edits to the session are locked.
+- **Formal Corrections**: Any subsequent change requires an `AttendanceCorrection` record specifying `old_status`, `new_status`, `old_note`, `new_note`, and a **mandatory audit reason**.
+- **PostgreSQL Trigger Security**: The `attendance_attendancecorrection` table is protected by a PostgreSQL `BEFORE UPDATE OR DELETE` database trigger (`attendance_correction_prevent_update_delete`) that permanently rejects updates and deletions at the database layer.
+
+### 11.3 Medical Note Privacy & Row-Level Authorization
+- Notes for excused absences frequently contain private medical or sensitive family information.
+- **Query-Level Exclusion**: `roster_for`, `section_day_view`, and `student_attendance` enforce field allowlisting at the SQL query level (`.only(...)`). Notes are visible only to the active class teacher on that date, System Admin, and Head Teacher.
+- Subject teachers, Registrars, and Parents see statuses only, with notes strictly masked or stripped before reaching the template layer.
+
+### 11.4 Cross-App Blockers & Integration
+- **Promotion Rollback Blocker**: Promotion rollbacks are blocked if any target section has attendance sessions recorded.
+- **Academic Archive Blocker**: Prevents archiving academic years or sections with recorded attendance sessions, and shifts with active school closures.
+- **Student Profile Tab Registry**: Pluggable attendance tab dynamically registered via `ready()` in `apps/attendance/apps.py` without circular app dependencies.
+
+### 11.5 Flagged Concerns & CSV Exports
+- **Consecutive Absences Alert**: Flags students with $\ge 3$ consecutive absences (`ATTENDANCE_CONSECUTIVE_ABSENCE_ALERT`).
+- **Chronic Low Attendance**: Flags students with overall rate $< 85\%$ (`ATTENDANCE_LOW_RATE_PERCENT`).
+- **Formula Injection Defense**: All CSV exports sanitize cells starting with `=`, `+`, `-`, `@`, `\t`, `\r` by prepending a single quote `'`. Notes are excluded from section CSV exports for privacy. Every export records an `AuditEvent`.
+
+### 11.6 Trying It with the Demo Seed Data
+In a development environment (`DEBUG=True`), run the attendance demo seeder:
+```bash
+.\.venv\Scripts\python.exe manage.py seed_data --attendance-demo
+```
+This seeds 20 past teaching days of submitted registers, active school closures, and sample students flagged for consecutive absences and low attendance rates. Log in as System Administrator, Head Teacher, or Class Teacher to test live registers at `/attendance/` and `/attendance/today/`.

@@ -1,9 +1,9 @@
 # PROJECT BRIEF: School Management System
 
 - **Project Name**: School Management System (`SCHOOL_NAME`, default "School Management System")
-- **Document Version**: 1.7
-- **Last Updated**: 2026-10-04
-- **Current Phase**: Phase 0 Done, Phase 1 Done, Phase 2 in Progress (Stage 1 Done: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Done: Timetable & Periods)
+- **Document Version**: 1.8
+- **Last Updated**: 2026-10-05
+- **Current Phase**: Phase 0 Done, Phase 1 Done, Phase 2 in Progress (Stage 1 Done: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Done: Timetable & Periods; Stage 3 Done: Daily Student Attendance)
 
 ---
 
@@ -235,6 +235,11 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-04** | Cross-App Registry Architecture | Decoupled timetable dependencies from `apps/staff` and `apps/academics` using dynamic listener registries (`register_subject_assignment_listener`, `register_staff_change_blocker`, `register_teacher_today_schedule_provider`, and `_ARCHIVE_BLOCKERS` with `prepend=True`), preserving strict modularity rules. |
 | **2026-10-04** | East Africa Time (`Africa/Mogadishu`) for Today Schedules | Configured teacher "Today's Lessons" cards to compute current weekday and active teaching slots strictly in Somali standard time. |
 | **2026-10-04** | Two-Phase Copy Timetable | Built an atomic two-phase preview and confirmed copy engine matching sections on `(grade_level, name, shift)` that validates active teacher assignments and skips conflicting or occupied cells. |
+| **2026-10-05** | Daily Attendance Taken Once Per Section Per Day | Enforced by database unique constraint on `AttendanceSession(section, date)` and taken by the active class teacher (`ClassTeacherAssignment`). Admin and Head Teacher can take on behalf anytime within the academic year with an audit trail. |
+| **2026-10-05** | Four Standard Statuses and Rate Definition | Rate defined as `(PRESENT + LATE) / (PRESENT + LATE + ABSENT + EXCUSED)` over SUBMITTED sessions; unsubmitted or days without sessions return `None`. LATE counts positively in rate. EXCUSED requires mandatory explanatory note. |
+| **2026-10-05** | Post-Submission Locking & Append-Only Corrections | Registers lock once submitted. Post-submission changes write an immutable `AttendanceCorrection` record with mandatory reason, protected by PostgreSQL `BEFORE UPDATE OR DELETE` database trigger. |
+| **2026-10-05** | Medical Note Privacy via Query-Level Exclusion | Excused absence notes stripped at SQL query level (`.only(...)`) for Registrar, Parents, and Subject Teachers; visible exclusively to the active Class Teacher on date, Admin, and Head Teacher. |
+| **2026-10-05** | Attendance Cross-App Blockers | Rollback of promotion runs is blocked if target sections have recorded attendance sessions. Archiving of academic years and sections is blocked if attendance sessions exist; archiving shifts is blocked if active school closures exist. |
 
 ---
 
@@ -250,6 +255,7 @@ This document is the persistent memory and single source of truth for the projec
 | **2026-10-04** | `1.5` | Completed Phase 1 Stage 5: Yearly Promotion Engine. Implemented eligibility engine with reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option. Entire test suite (157 tests) passing. |
 | **2026-10-04** | `1.6` | Completed Phase 2 Stage 1: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping. Added Shift model and Section.shift migration, full apps/staff app (models, atomic counters, audited services, read-only Django admin), class/subject teacher assignments with primary-school bulk helper, copy assignments workflow, teacher student-scoping with multi-role union, field allowlists with has_medical_alert, IDOR protection, role-restricted UI with HTMX, staff CSV export, and --staff-demo command. Entire test suite (198 tests) passing. |
 | **2026-10-04** | `1.7` | Completed Phase 2 Stage 2: The Timetable. Created apps/timetable with TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, and TimetableEntry models featuring GiST exclusion constraints on section and teacher overlapping ranges across shifts; setup and entry services with deterministic row locking and simple_history tracking; cross-app listener registries in staff and academics; full UI with setup checklist, periods generator, weekly loads, section master grids, live HTMX cell placement modal, print views, teacher schedules in Africa/Mogadishu timezone, teacher workload analysis, formula-injection-safe CSV exports, --timetable-demo seed command, and performance tests for constant query counts. Entire test suite (233 tests) passing. |
+| **2026-10-05** | `1.8` | Completed Phase 2 Stage 3: Daily Student Attendance. Created apps/attendance with AttendanceSession, AttendanceRecord, AttendanceCorrection (append-only PostgreSQL trigger), and SchoolClosure models; session management services (open, refresh roster, mark, mark all, submit, correct with mandatory reason); selectors enforcing date validity, closures, and note privacy at the query level; cross-app blockers for promotion rollback and academic archiving; touch-friendly mobile UI with sticky counters and HTMX inline saving; school-wide completion dashboard, teacher today view, section date-range reports, early warning concerns (consecutive absences and low rates), school closures management, student profile lazy tab, formula-injection-safe CSV exports, --attendance-demo seed command, and constant query count performance tests. Entire test suite passing. |
 
 
 ---

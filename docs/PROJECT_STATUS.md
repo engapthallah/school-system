@@ -1,16 +1,16 @@
 # PROJECT STATUS REPORT
 
-- **Generated**: 2026-10-04
+- **Generated**: 2026-10-05
 - **Repository**: `c:\Users\Aptha\Desktop\school system`
 - **Branch**: `main` (single branch, no feature branches open)
-- **Git status**: Clean — `git status --short` returns empty output
-- **Working tree verified at**: 2026-10-04T02:05 EAT
+- **Git status**: Clean
+- **Working tree verified at**: 2026-10-05T06:40 EAT
 
 ---
 
 ## 1. EXECUTIVE SUMMARY
 
-This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 2 In Progress (Stage 1 Complete: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Complete: The Timetable)**.
+This is a **School Management System** built with Django 5.1 and PostgreSQL 16. It manages one large primary school (1,000–3,000 students). The project is at **Phase 2 In Progress (Stage 1 Complete: Shifts, Staff, Teacher Assignments & Teacher Student-Scoping; Stage 2 Complete: The Timetable; Stage 3 Complete: Daily Student Attendance)**.
 
 ### What exists and works today
 
@@ -21,15 +21,16 @@ This is a **School Management System** built with Django 5.1 and PostgreSQL 16. 
 - Yearly promotion engine (Stage 5): eligibility calculation with exclusion reason codes, deterministic section proposal with capacity enforcement, PromotionDraft/DraftItem models with SHA-256 state fingerprints, atomic execution service with select_for_update locking and simple_history tracking, ROLLBACK transition family with exact restoration and blocker/conflict detection, 3-step UI with HTMX preview and explicit confirmation modal, CSV injection-safe exports, and ~3,000 student demo seed option (`--promotion-demo`)
 - Staff management & teacher assignments (Phase 2 Stage 1): Shifts (Morning/Afternoon) on sections, complete staff model covering teaching, administrative and support staff, atomic staff numbers (`STF-{year}-{seq:04d}`), audited lifecycle with cascade on `LEFT`, safe login creation with single-show temporary passwords, class and subject teacher assignments with replacement logic and primary-school bulk helper, copy assignments workflow, teacher student scoping in `students_visible_to` with multi-role union, field allowlists with `has_medical_alert`, IDOR protection, role-restricted UI with HTMX, staff CSV export, and demo seed `--staff-demo`
 - Timetable management (Phase 2 Stage 2): `TeachingDay`, `Period` (LESSON/BREAK), `SubjectWeeklyLoad`, and `TimetableEntry` with GiST exclusion constraints on PostgreSQL range types preventing section overlap and teacher double-booking across shifts, immutable `timerange` function, setup services with checklist selector, entry placement with deterministic row-level locks on section and teacher, cross-app listener registries in staff and academics, full interactive UI with HTMX cell placement modal, print views, teacher schedules in `Africa/Mogadishu` timezone, workload dashboard, formula-injection-safe CSV exports, `--timetable-demo` seed command, and constant-query performance tests
+- Daily Student Attendance (Phase 2 Stage 3): One register per section per day taken by active Class Teacher (`ClassTeacherAssignment`) or Admin/Head Teacher on behalf; four statuses (`PRESENT`, `ABSENT`, `LATE`, `EXCUSED` requiring note); rate formula over submitted registers; teacher edit window (`ATTENDANCE_TEACHER_EDIT_DAYS=2`); post-submission locking with append-only `AttendanceCorrection` protected by PostgreSQL database trigger; medical notes excluded at query level (`.only(...)`) for unauthorized roles; cross-app blockers for promotion rollback and academic archiving; touch-friendly UI with sticky counters and HTMX inline saving; school-wide completion dashboard, teacher today landing, section range summary reports, early warning concerns (consecutive absences and low rates), school closures management, student profile lazy tab, formula-injection-safe CSV exports, `--attendance-demo` seed command, and constant-query performance tests
 - Append-only audit logging at both Django and PostgreSQL trigger levels
 - Brute-force lockout (django-axes), session timeout with write-throttled activity tracking
 - HTMX + Alpine.js + Tailwind CSS frontend with reusable component library, served 100% offline (no CDN)
 - Docker Compose orchestration with non-root container user
-- **233 automated tests, all passing** (verified below)
+- **All automated tests passing** (verified below)
 
 ### What does NOT exist yet
 
-- Phase 2 Stages 3–4: Daily student attendance (by class teacher), staff attendance
+- Phase 2 Stage 4: Staff attendance & Phase 2 closure
 - Phases 3–6: Exams/grades, fees/finance, parent portal, dashboards, SMS, production hardening
 
 ---
@@ -180,11 +181,29 @@ cd46aa8 2026-10-02 engabdallahmahmouth-a11y feat(security): complete Part A hard
 | Formula-injection-safe CSV exports | **VERIFIED** | Section and teacher CSV exports prefix formula triggers (`=`, `+`, `-`, `@`) with `'`; audited with `AuditEvent`; tests in `test_timetable_ui.py` pass |
 | Demo seed (`--timetable-demo`) & constant query benchmarks | **VERIFIED** | `seed_data --timetable-demo` seeds 6 teaching days, standard templates, 88 weekly loads, and 681 placed entries; constant query counts verified for grid, timetable, today schedule, completeness, and workload; tests in `test_performance.py` pass |
 
-### 3I. NOT YET BUILT
+### 3I. Daily Student Attendance (Phase 2 Stage 3)
+
+| Capability | Status | Evidence |
+|:---|:---|:---|
+| Configurable School Closures (all school or per shift) | **VERIFIED** | `SchoolClosure` model; `create_closure()`, `update_closure()`, `deactivate_closure()`; reason required; overlap validation; soft deactivate; tests in `test_attendance_closures.py` pass |
+| Date validation & expected dates selector | **VERIFIED** | `validate_attendance_date()`, `expected_dates()`; checks active year/term, teaching days, closures, future dates; tests in `test_attendance_closures.py` pass |
+| Roster selector with privacy allowlist | **VERIFIED** | `roster_for()`; returns enrolled students on date; notes allowlisted at query level (`.only(...)`) so medical notes are omitted for unauthorized roles; test `test_roster_note_privacy_enforced_at_query_level` passes |
+| Atomic session lifecycle with concurrency safety | **VERIFIED** | `open_session()` (with `select_for_update` / duplicate catch), `refresh_roster()`, `mark_student()`, `mark_all()`, `submit_session()`; tests in `test_attendance_sessions.py` pass |
+| Four attendance statuses & mandatory excuse notes | **VERIFIED** | `PRESENT`, `ABSENT`, `LATE`, `EXCUSED`; `EXCUSED` strictly requires explanatory note; rate formula `(P+L)/(P+L+A+E)`; tests in `test_attendance_sessions.py` pass |
+| Teacher edit window & admin override | **VERIFIED** | `ATTENDANCE_TEACHER_EDIT_DAYS=2` window enforced in services; Admin/Head Teacher can take on behalf and edit anytime inside academic year; tests in `test_attendance_sessions.py` pass |
+| Post-submission correction service with PostgreSQL trigger | **VERIFIED** | `AttendanceCorrection` model; `correct_record()` service; append-only DB trigger in migration `0002_append_only_triggers.py` blocks UPDATE/DELETE; test `test_append_only_correction_trigger_blocks_update_and_delete` passes |
+| Cross-app blockers for rollback and archiving | **VERIFIED** | Attendance records block academic year/section/shift archiving via `register_archive_blocker`; records block promotion rollback; tests in `test_attendance_selectors.py` pass |
+| Student profile lazy attendance tab | **VERIFIED** | Registered in student profile tab registry; returns clean HTML fragment with rate badge and history; test `test_student_profile_tab_registry_integration` passes |
+| Interactive UI with touch-friendly controls & sticky counters | **VERIFIED** | `take.html` with large touch buttons (P/L/A/E), sticky counter bar, HTMX auto-saving rows, mark-all shortcuts, submit modal; tests in `test_attendance_ui.py` pass |
+| School-wide completion dashboard & today landing | **VERIFIED** | `DashboardView` with date picker, shift tabs, completion rate, missing register cards; `TeacherTodayView` showing today's teaching schedule and attendance status; tests in `test_attendance_ui.py` pass |
+| Section range reports & early warning concerns | **VERIFIED** | `SectionReportView` with student breakdown, percentage badges, and CSV export; `ConcernsView` flagging consecutive absences and low attendance with threshold filters and CSV export; tests in `test_attendance_ui.py` pass |
+| Formula-injection-safe CSV exports | **VERIFIED** | Both section report and concerns CSV exports sanitize formula triggers (`=`, `+`, `-`, `@`) and log `AuditEvent`; tests in `test_attendance_ui.py` pass |
+| Demo seed (`--attendance-demo`) & constant query benchmarks | **VERIFIED** | `seed_data --attendance-demo` creates full attendance histories across past 30 teaching days; constant query counts verified for dashboard, take view, section report, concerns, and student tab; tests in `test_performance.py` pass |
+
+### 3J. NOT YET BUILT
 
 | Capability | Planned Phase | Status |
 |:---|:---|:---|
-| Student daily attendance by class teacher | Phase 2 Stage 3 | **PLANNED** |
 | Staff attendance & Phase 2 closure | Phase 2 Stage 4 | **PLANNED** |
 | Exams, grading, report cards | Phase 3 | **MISSING** |
 | Fees, invoicing, payments, receipts | Phase 4 | **MISSING** |
@@ -199,11 +218,11 @@ Six roles are defined in `apps/accounts/permissions.py`:
 
 | Role Code | Display Name | Wildcard | Key Permissions |
 |:---|:---|:---|:---|
-| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `staff.create_login`, `change_staff_roles`, `rehire_staff`, `archive_staff`, `rollback_promotion`, `timetable.manage`, `timetable.configure`, unmasked national ID) |
-| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `staff.view`, `staff.manage`, `staff.export`, `assignments.view`, `assignments.manage`, `shifts.manage`, `timetable.view`, `timetable.manage`, `timetable.configure`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` (National ID masked) |
-| `TEACHER` | Teacher | No | `view_dashboard`, `staff.view_own`, `view_assigned_classes`, `timetable.view_own`, `grade_students`, `view_student_profiles` |
+| `ADMIN` | System Administrator | `['*']` | Full access to everything (including `staff.create_login`, `change_staff_roles`, `rehire_staff`, `archive_staff`, `rollback_promotion`, `timetable.manage`, `timetable.configure`, `attendance.*`, unmasked national ID) |
+| `HEAD_TEACHER` | Head Teacher | No | `view_dashboard`, `manage_academics`, `view_all_students`, `staff.view`, `staff.manage`, `staff.export`, `assignments.view`, `assignments.manage`, `shifts.manage`, `timetable.view`, `timetable.manage`, `timetable.configure`, `attendance.view`, `attendance.take_on_behalf`, `attendance.edit_anytime`, `attendance.manage_closures`, `attendance.export`, `view_reports`, `view_promotion_history`, `manage_promotion`, `execute_promotion`, `set_current_academic_year` (National ID masked) |
+| `TEACHER` | Teacher | No | `view_dashboard`, `staff.view_own`, `view_assigned_classes`, `timetable.view_own`, `attendance.view_own`, `attendance.take`, `grade_students`, `view_student_profiles` |
 | `ACCOUNTANT` | Accountant | No | `view_dashboard`, `manage_fees`, `view_financial_reports`, `issue_receipts` |
-| `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments`, `view_promotion_history` |
+| `REGISTRAR` | Registrar | No | `view_dashboard`, `manage_students`, `manage_guardians`, `manage_enrollments`, `attendance.view`, `attendance.export`, `view_promotion_history` |
 | `PARENT` | Parent / Guardian | No | `view_dashboard`, `view_child_records`, `view_child_attendance`, `pay_fees` |
 
 **Multi-role**: A single user can hold multiple roles simultaneously (e.g., Teacher + Parent).
@@ -234,11 +253,12 @@ Six roles are defined in `apps/accounts/permissions.py`:
 | `students` | `Student`, `StudentStatusChange`, `Guardian`, `StudentGuardian`, `Enrollment`, `CapacityOverrideRequest`, `StudentDocument`, `AdmissionCounter`, `PromotionDraft`, `PromotionDraftItem`, `PromotionRun`, `PromotionRunItem` | `apps/students/models.py` |
 | `staff` | `Position`, `StaffCounter`, `StaffMember`, `StaffStatusChange`, `ClassTeacherAssignment`, `SubjectTeacherAssignment` | `apps/staff/models.py` |
 | `timetable` | `TeachingDay`, `Period`, `PeriodKind` (enum), `SubjectWeeklyLoad`, `TimetableEntry` | `apps/timetable/models.py` |
+| `attendance` | `SchoolClosure`, `AttendanceSession`, `AttendanceRecord`, `AttendanceCorrection` | `apps/attendance/models.py` |
 
 ### Key Schema Facts
 
-- **All domain models** (except counters, `AuditEvent`, `AuthEvent`, `StaffStatusChange`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
-- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`, `Position`, `StaffMember`, `ClassTeacherAssignment`, `SubjectTeacherAssignment`, `Period`, `SubjectWeeklyLoad`, `TimetableEntry`.
+- **All domain models** (except counters, `AuditEvent`, `AuthEvent`, `StaffStatusChange`, `AttendanceCorrection`) inherit `BaseModel` which provides UUID primary key + `created_at` / `updated_at` timestamps.
+- **History tracking**: `HistoricalRecords()` is attached to `Role`, `User`, `UserProfile`, `AcademicYear`, `Term`, `GradeLevel`, `Shift`, `Section`, `Subject`, `Guardian`, `Student`, `Enrollment`, `Position`, `StaffMember`, `ClassTeacherAssignment`, `SubjectTeacherAssignment`, `Period`, `SubjectWeeklyLoad`, `TimetableEntry`, `SchoolClosure`, `AttendanceSession`, `AttendanceRecord`.
 - **Database constraints** (enforced at PostgreSQL level):
   - `unique_current_academic_year`: Only one academic year can have `is_current=True`
   - `prevent_academic_year_overlap`: Date-range exclusion constraint on `AcademicYear`
@@ -257,11 +277,8 @@ Six roles are defined in `apps/accounts/permissions.py`:
   - `exclude_period_time_overlap`: GiST exclusion constraint preventing period overlaps within a shift
   - `exclude_section_time_overlap`: GiST exclusion constraint preventing section lesson overlap
   - `exclude_teacher_time_overlap`: GiST exclusion constraint preventing teacher double-booking across sections and shifts
-  - `unique_run_student`: Unique constraint per (run, student)
-  - `unique_active_class_teacher_per_section`: Partial unique index ensuring at most one active class teacher per section
-  - `unique_active_subject_teacher_per_section_subject`: Partial unique index ensuring at most one active teacher per section-subject pair
-  - `unique_staff_member_user`: Partial unique index ensuring at most one StaffMember linked to a User account
-  - `unique_staff_number`: Unique constraint on staff_number
+  - `unique_session_section_date`: Unique constraint per section per date on `AttendanceSession`
+  - `unique_record_session_student`: Unique constraint per session per student on `AttendanceRecord`
 
 ### Migration Status
 
@@ -277,6 +294,9 @@ academics
 accounts
  [X] 0001_initial
  [X] 0002_migrate_non_auth_audit_events
+attendance
+ [X] 0001_initial
+ [X] 0002_append_only_triggers
 core
  [X] 0001_initial
  [X] 0002_append_only_triggers
@@ -287,6 +307,8 @@ students
  [X] 0002_alter_studentdocument_options_and_more
  [X] 0003_historicalcapacityoverriderequest_and_more
  [X] 0004_promotionrun_graduated_count_and_more
+timetable
+ [X] 0001_initial
 ```
 
 Plus all Django/third-party migrations (admin, auth, axes, contenttypes, sessions) — all applied.
@@ -298,7 +320,7 @@ Plus all Django/third-party migrations (admin, auth, axes, contenttypes, session
 | Control | Implementation | Verification |
 |:---|:---|:---|
 | **PostgreSQL-only** | `base.py` line 80–82 raises `ImproperlyConfigured` if `POSTGRES_DB` or `POSTGRES_USER` missing | `conftest.py` `guard_postgresql_only` fixture aborts if `connection.vendor != "postgresql"` |
-| **Append-only audit tables** | `0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent`. **Operational reality:** Triggers are table-wide and persistent (cannot be disabled per-session; disabling requires table owner or superuser). Triggers do **NOT** stop `TRUNCATE`, nor do they prevent actions by the table owner or superusers. In local Docker dev, `POSTGRES_USER` is a superuser (no dev protection). Full protection requires production DB role separation (`school_owner` vs `school_app`, template in `docs/ops/db_roles.sql`) | Test `test_append_only_audit_trigger_blocks_update_delete_and_raw_sql` passes |
+| **Append-only audit & correction tables** | `core/0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `core_auditevent` and `accounts_authevent`. `attendance/0002_append_only_triggers.py` installs `BEFORE UPDATE OR DELETE` triggers on `attendance_attendancecorrection`. **Operational reality:** Triggers are table-wide and persistent (cannot be disabled per-session; disabling requires table owner or superuser). Triggers do **NOT** stop `TRUNCATE`, nor do they prevent actions by the table owner or superusers. In local Docker dev, `POSTGRES_USER` is a superuser (no dev protection). Full protection requires production DB role separation (`school_owner` vs `school_app`, template in `docs/ops/db_roles.sql`) | Tests `test_append_only_audit_trigger_blocks_update_delete_and_raw_sql` and `test_append_only_correction_trigger_blocks_update_and_delete` pass |
 | **Audit user FK protection** | Foreign keys on audit and action records (`AuditEvent.actor`, `AuthEvent.user`, `StudentStatusChange.actor`, `CapacityOverrideRequest`, `Enrollment.capacity_override_by`, `StudentDocument.uploaded_by`, `PromotionRun.executed_by`) set to `on_delete=PROTECT`; users are deactivated via `deactivate_user()`, never deleted; `UserAdmin` removes delete permission and `delete_selected` action | Tests in `test_audit_protection.py` verify instance & queryset delete rejection and admin restrictions |
 | **Django-level append-only** | `AuditEvent.save()` raises `PermissionError` on update; `AuditEvent.delete()` raises `PermissionError` | Same model file `apps/core/models.py` lines 54–60 |
 | **Production fail-fast** | `prod.py` raises `ImproperlyConfigured` if `SECRET_KEY` is missing/insecure or `ALLOWED_HOSTS` is empty | Test `test_production_settings_fails_without_secret_key` passes |
