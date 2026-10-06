@@ -1,0 +1,151 @@
+<tr id="row-{{ item.staff_id }}" class="border-b border-slate-800 hover:bg-slate-850/50 transition {% if item.is_own %}bg-slate-900/40{% endif %}">
+  <!-- Staff Info -->
+  <td class="py-3 px-4">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-slate-300 text-xs overflow-hidden flex-shrink-0">
+        {% if item.photo %}
+        <img src="{% url 'staff:serve_photo' pk=item.staff_id %}" class="w-full h-full object-cover" alt="{{ item.staff_name }}">
+        {% else %}
+        <span>{{ item.staff.first_name|first }}{{ item.staff.last_name|first }}</span>
+        {% endif %}
+      </div>
+      <div class="min-w-0">
+        <div class="font-medium text-slate-100 text-sm truncate flex items-center gap-2">
+          {{ item.staff_name }}
+          {% if item.is_own %}
+          <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700">You</span>
+          {% endif %}
+        </div>
+        <div class="text-xs text-slate-400 font-mono">
+          {{ item.staff_number }} • {{ item.position_title }}
+        </div>
+      </div>
+    </div>
+  </td>
+
+  <!-- Attendance Marking / Status -->
+  <td class="py-3 px-4">
+    {% if item.is_own %}
+    <div class="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs text-slate-400 flex items-center gap-2">
+      <svg class="w-4 h-4 text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+      <span><strong>Marked by another authorised user</strong> — You cannot mark or correct your own attendance record.</span>
+      <span class="ml-auto font-bold uppercase text-slate-300">[{{ item.status }}]</span>
+    </div>
+
+    {% elif is_open %}
+    <!-- OPEN REGISTER: Editable Touch Interface -->
+    <form hx-post="{% url 'attendance:staff_mark_htmx' date_str=date|date:'Y-m-d' shift_id=shift.id staff_id=item.staff_id %}"
+          hx-target="#row-{{ item.staff_id }}"
+          hx-swap="outerHTML"
+          hx-indicator="#saving-{{ item.staff_id }}"
+          class="space-y-2">
+      {% csrf_token %}
+      
+      <div class="flex flex-wrap items-center gap-1.5">
+        <!-- 5 Status Buttons -->
+        <button type="submit" name="status" value="PRESENT"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 {% if item.status == 'PRESENT' %}bg-emerald-600 text-white shadow-lg shadow-emerald-600/30{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          <span>✓</span> Present
+        </button>
+
+        <button type="submit" name="status" value="LATE"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 {% if item.status == 'LATE' %}bg-amber-600 text-white shadow-lg shadow-amber-600/30{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          <span>⏱</span> Late
+        </button>
+
+        <button type="submit" name="status" value="ABSENT"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 {% if item.status == 'ABSENT' %}bg-rose-600 text-white shadow-lg shadow-rose-600/30{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          <span>✗</span> Absent
+        </button>
+
+        <button type="submit" name="status" value="EXCUSED"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 {% if item.status == 'EXCUSED' %}bg-blue-600 text-white shadow-lg shadow-blue-600/30{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          <span>ℹ</span> Excused
+        </button>
+
+        <button type="submit" name="status" value="ON_LEAVE"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 {% if item.status == 'ON_LEAVE' %}bg-purple-600 text-white shadow-lg shadow-purple-600/30{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          <span>🌴</span> On Leave
+        </button>
+
+        <!-- Saving Indicator -->
+        <span id="saving-{{ item.staff_id }}" class="htmx-indicator text-[11px] text-indigo-400 font-semibold ml-2">
+          Saving...
+        </span>
+      </div>
+
+      <!-- Time and Note row for PRESENT / LATE / EXCUSED -->
+      <div class="flex flex-wrap items-center gap-3 pt-1">
+        {% if item.status == 'PRESENT' or item.status == 'LATE' %}
+        <div class="flex items-center gap-2">
+          <label class="text-[11px] text-slate-400 font-medium">Check-in:</label>
+          <input type="time" name="check_in_time" value="{{ item.check_in_time|default:'' }}"
+                 class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500 font-mono"
+                 hx-post="{% url 'attendance:staff_mark_htmx' date_str=date|date:'Y-m-d' shift_id=shift.id staff_id=item.staff_id %}"
+                 hx-target="#row-{{ item.staff_id }}"
+                 hx-swap="outerHTML"
+                 hx-trigger="change"
+                 hx-vals='{"status": "{{ item.status }}"}'>
+          {% if item.minutes_late is not None and item.minutes_late > 0 %}
+          <span class="text-[10px] font-bold text-amber-400">({{ item.minutes_late }} min late)</span>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        <div class="flex items-center gap-2 flex-1 min-w-[200px]">
+          <input type="text" name="note" value="{{ item.note|default:'' }}"
+                 placeholder="{% if item.status == 'EXCUSED' %}Mandatory reason for excused...{% else %}Optional note...{% endif %}"
+                 class="w-full px-2.5 py-1 bg-slate-900 border {% if item.status == 'EXCUSED' and not item.note %}border-rose-500/80 bg-rose-950/20{% else %}border-slate-700{% endif %} rounded text-xs text-slate-200 placeholder-slate-500 focus:ring-1 focus:ring-indigo-500"
+                 hx-post="{% url 'attendance:staff_mark_htmx' date_str=date|date:'Y-m-d' shift_id=shift.id staff_id=item.staff_id %}"
+                 hx-target="#row-{{ item.staff_id }}"
+                 hx-swap="outerHTML"
+                 hx-trigger="blur changed"
+                 hx-vals='{"status": "{{ item.status }}", "check_in_time": "{{ item.check_in_time|default:'' }}"}'>
+        </div>
+      </div>
+    </form>
+
+    {% else %}
+    <!-- SUBMITTED REGISTER: Read-Only Display with Correction -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        {% if item.status == 'PRESENT' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-800">Present</span>
+        {% elif item.status == 'LATE' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-950/70 text-amber-300 border border-amber-800">Late</span>
+        {% elif item.status == 'ABSENT' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-950/70 text-rose-300 border border-rose-800">Absent</span>
+        {% elif item.status == 'EXCUSED' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-950/70 text-blue-300 border border-blue-800">Excused</span>
+        {% elif item.status == 'ON_LEAVE' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-purple-950/70 text-purple-300 border border-purple-800">On Leave</span>
+        {% endif %}
+
+        {% if item.check_in_time %}
+        <span class="text-xs text-slate-300 font-mono">
+          {{ item.check_in_time|time:"H:i" }}
+          {% if item.minutes_late is not None and item.minutes_late > 0 %}
+          <span class="text-amber-400 font-semibold">({{ item.minutes_late }}m late)</span>
+          {% endif %}
+        </span>
+        {% endif %}
+
+        {% if item.note %}
+        <span class="text-xs text-slate-400 italic">"{{ item.note }}"</span>
+        {% endif %}
+      </div>
+
+      <!-- Correction Button -->
+      {% if can_correct and not item.is_own %}
+      <button @click="openCorrectModal('{{ item.id }}', '{{ item.staff_name }}', '{{ item.status }}', '{{ item.check_in_time|default:'' }}', '{{ item.note|default:'' }}')"
+              class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-medium border border-slate-700 transition">
+        Correct
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+  </td>
+</tr>
+
+<!-- Live Counter OOB Swap on each tap -->
+{% include "attendance/staff/_take_counters.html" with session=session %}

@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+
+{% block title %}Staff Attendance Range Report - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex items-center text-xs font-semibold text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:text-slate-200">Home</a>
+    <span>/</span>
+    <a href="{% url 'attendance:staff_dashboard' %}" class="hover:text-slate-200">Staff Attendance</a>
+    <span>/</span>
+    <span class="text-indigo-400">Range Report</span>
+  </nav>
+
+  <!-- Header Card -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
+    <div>
+      <h1 class="text-2xl font-bold text-white tracking-tight">Staff Attendance Range Report</h1>
+      <p class="text-xs text-slate-400 mt-1">
+        Detailed attendance breakdown, aggregate rates, late arrival minutes, and days not submitted.
+      </p>
+    </div>
+
+    {% if can_export %}
+    <div>
+      <a href="{% url 'attendance:staff_range_report_csv' %}?start={{ start_date|date:'Y-m-d' }}&end={{ end_date|date:'Y-m-d' }}&category={{ filters.category|default:'' }}&position={{ filters.position|default:'' }}&shift={{ filters.shift|default:'' }}&status={{ filters.status|default:'' }}"
+         class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/30 transition flex items-center gap-2">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+        Export CSV
+      </a>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Filters Card -->
+  <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-md">
+    <form method="get" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-400 mb-1">Start Date</label>
+        <input type="date" name="start" value="{{ start_date|date:'Y-m-d' }}" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 font-mono">
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-400 mb-1">End Date</label>
+        <input type="date" name="end" value="{{ end_date|date:'Y-m-d' }}" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 font-mono">
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-400 mb-1">Category</label>
+        <select name="category" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200">
+          <option value="">All Categories</option>
+          {% for code, label in categories %}
+          <option value="{{ code }}" {% if filters.category == code %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-400 mb-1">Position</label>
+        <select name="position" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200">
+          <option value="">All Positions</option>
+          {% for p in positions %}
+          <option value="{{ p.id }}" {% if filters.position == p.id|stringformat:'s' %}selected{% endif %}>{{ p.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-400 mb-1">Shift</label>
+        <select name="shift" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200">
+          <option value="all">All Shifts</option>
+          {% for s in shifts %}
+          <option value="{{ s.id }}" {% if filters.shift == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="flex items-end">
+        <button type="submit" class="w-full py-1.5 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+          Filter Report
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Report Table -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+      <h2 class="text-sm font-bold text-white uppercase tracking-wider">Attendance Breakdown ({{ report_rows|length }} Records)</h2>
+      <span class="text-xs text-slate-400 font-mono">{{ start_date|date:"M j, Y" }} to {{ end_date|date:"M j, Y" }}</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-950/60 uppercase text-slate-400 font-semibold border-b border-slate-800">
+          <tr>
+            <th class="py-3 px-3">Staff Member</th>
+            <th class="py-3 px-3">Shift</th>
+            <th class="py-3 px-2 text-center text-emerald-400">Pres</th>
+            <th class="py-3 px-2 text-center text-amber-400">Late</th>
+            <th class="py-3 px-2 text-center text-rose-400">Abs</th>
+            <th class="py-3 px-2 text-center text-blue-400">Exc</th>
+            <th class="py-3 px-2 text-center text-purple-400">Leave</th>
+            <th class="py-3 px-3 text-center">Rate</th>
+            <th class="py-3 px-3 text-right">Late Mins</th>
+            <th class="py-3 px-3 text-right">Expected</th>
+            <th class="py-3 px-3 text-right">Submitted</th>
+            <th class="py-3 px-3 text-right text-amber-400">Not Subm</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for r in report_rows %}
+          <tr class="hover:bg-slate-850/50 transition">
+            <td class="py-2.5 px-3">
+              <a href="{% url 'attendance:staff_member_attendance' pk=r.staff_id %}" class="font-semibold text-slate-100 hover:text-indigo-400">
+                {{ r.staff_name }}
+              </a>
+              <span class="text-[11px] text-slate-400 font-mono block">{{ r.staff_number }} • {{ r.position_title }}</span>
+            </td>
+            <td class="py-2.5 px-3 text-slate-300 font-mono">{{ r.shift_name }}</td>
+            <td class="py-2.5 px-2 text-center font-mono font-bold text-emerald-400">{{ r.present_count }}</td>
+            <td class="py-2.5 px-2 text-center font-mono font-bold text-amber-400">{{ r.late_count }}</td>
+            <td class="py-2.5 px-2 text-center font-mono font-bold text-rose-400">{{ r.absent_count }}</td>
+            <td class="py-2.5 px-2 text-center font-mono font-bold text-blue-400">{{ r.excused_count }}</td>
+            <td class="py-2.5 px-2 text-center font-mono font-bold text-purple-400">{{ r.on_leave_count }}</td>
+            <td class="py-2.5 px-3 text-center font-mono font-bold">
+              {% if r.rate is not None %}
+                {% if r.rate >= 90 %}
+                <span class="text-emerald-400">{{ r.rate }}%</span>
+                {% elif r.rate >= 75 %}
+                <span class="text-amber-400">{{ r.rate }}%</span>
+                {% else %}
+                <span class="text-rose-400">{{ r.rate }}%</span>
+                {% endif %}
+              {% else %}
+                <span class="text-slate-500">—</span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono text-slate-300">{{ r.total_late_minutes }}m</td>
+            <td class="py-2.5 px-3 text-right font-mono text-slate-400">{{ r.expected_days }}</td>
+            <td class="py-2.5 px-3 text-right font-mono text-slate-400">{{ r.submitted_days }}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-semibold {% if r.days_not_submitted > 0 %}text-amber-400{% else %}text-slate-500{% endif %}">
+              {{ r.days_not_submitted }}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="12" class="py-8 text-center text-slate-400">
+              No staff records found for the selected criteria.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

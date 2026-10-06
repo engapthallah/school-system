@@ -21,3 +21,7 @@ urlpatterns = [
     path('student/<uuid:student_id>/tab/', views.StudentAttendanceTabView.as_view(), name='student_attendance_tab'),
     path('student/<uuid:student_id>/attendance-tab/', views.StudentAttendanceTabView.as_view(), name='student_tab'),
 ]
+
+from .staff_urls import urlpatterns as staff_urlpatterns
+urlpatterns += staff_urlpatterns
+

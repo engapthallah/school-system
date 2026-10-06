@@ -1,0 +1,383 @@
+{% extends "base.html" %}
+
+{% block title %}Staff Attendance Dashboard - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6" x-data="{ showSpecialDayModal: false }">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex items-center text-xs font-semibold text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:text-slate-200">Home</a>
+    <span>/</span>
+    <span class="text-indigo-400">Staff Attendance</span>
+  </nav>
+
+  <!-- Top Hero Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
+    <div>
+      <h1 class="text-2xl font-bold text-white tracking-tight">Staff Daily Attendance</h1>
+      <p class="text-xs text-slate-400 mt-1">
+        Monitor shift registers, review daily staff attendance, record absences, and resolve missing registers.
+      </p>
+    </div>
+
+    <!-- Quick Navigation Actions -->
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'attendance:staff_range_report' %}" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+        Range Report
+      </a>
+      <a href="{% url 'attendance:staff_concerns' %}" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+        Attendance Concerns
+      </a>
+      {% if can_configure_special_day %}
+      <button @click="showSpecialDayModal = true" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/30 transition flex items-center gap-1.5">
+        <span>+</span> Open Special Working Day
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Filter Bar (Date Picker & Shift Filter) -->
+  <div class="bg-slate-900/80 border border-slate-800 p-4 rounded-xl shadow-md">
+    <form method="get" class="flex flex-wrap items-center gap-4">
+      <div class="flex items-center gap-2">
+        <label for="date-picker" class="text-xs font-semibold text-slate-300">Date:</label>
+        <input type="date" id="date-picker" name="date" value="{{ date|date:'Y-m-d' }}"
+               class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500 font-mono">
+      </div>
+
+      <div class="flex items-center gap-2">
+        <label for="shift-filter" class="text-xs font-semibold text-slate-300">Shift:</label>
+        <select id="shift-filter" name="shift" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500">
+          <option value="all" {% if not selected_shift %}selected{% endif %}>All Shifts</option>
+          {% for s in all_shifts %}
+          <option value="{{ s.id }}" {% if selected_shift and selected_shift.id == s.id %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+        Filter
+      </button>
+
+      {% if date != today %}
+      <a href="?date={{ today|date:'Y-m-d' }}" class="text-xs text-indigo-400 hover:underline">Reset to Today</a>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- Banners for Non-Teaching Days & Closures -->
+  {% if not dashboard.is_teaching_day %}
+  <div class="p-4 rounded-xl bg-amber-950/40 border border-amber-800 text-amber-200 text-xs flex items-center gap-3">
+    <svg class="w-5 h-5 text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+    <span><strong>Non-Teaching Day:</strong> Today is not designated as a regular teaching day. Routine registers are not expected unless opened as a Special Working Day.</span>
+  </div>
+  {% endif %}
+
+  <!-- Shift Cards Grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    {% for card in shift_cards %}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
+      <div>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="font-bold text-white text-base truncate">{{ card.shift.name }}</h2>
+          <!-- State Badges -->
+          {% if card.state == 'SUBMITTED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800">Submitted</span>
+          {% elif card.state == 'DRAFT' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-950/80 text-indigo-300 border border-indigo-800">In Progress</span>
+          {% elif card.state == 'CLOSED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-950/80 text-rose-300 border border-rose-800">Closed</span>
+          {% elif card.state == 'NOT_STARTED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-950/80 text-amber-300 border border-amber-800">Not Started</span>
+          {% elif card.state == 'NOT_WORKING_DAY' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-400 border border-slate-700">Non-Teaching</span>
+          {% elif card.state == 'NO_STAFF_EXPECTED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-400 border border-slate-700">No Staff Expected</span>
+          {% endif %}
+        </div>
+
+        <p class="text-xs text-slate-400 font-mono mt-0.5">
+          Start: {{ card.shift.start_time|default:"—" }} • End: {{ card.shift.end_time|default:"—" }}
+        </p>
+
+        {% if card.closure %}
+        <div class="mt-3 p-2.5 rounded-lg bg-rose-950/30 border border-rose-900/60 text-xs text-rose-300">
+          <strong>School Closure:</strong> {{ card.closure.name }} ({{ card.closure.reason|default:"Sanctioned closure" }})
+        </div>
+        {% endif %}
+
+        {% if card.counts %}
+        <div class="mt-4 grid grid-cols-3 gap-2 text-center text-xs font-mono">
+          <div class="p-2 rounded-lg bg-slate-950/50 border border-slate-800">
+            <span class="block text-[10px] text-slate-400">PRESENT</span>
+            <span class="font-bold text-emerald-400 text-sm">{{ card.counts.present }}</span>
+          </div>
+          <div class="p-2 rounded-lg bg-slate-950/50 border border-slate-800">
+            <span class="block text-[10px] text-slate-400">LATE</span>
+            <span class="font-bold text-amber-400 text-sm">{{ card.counts.late }}</span>
+          </div>
+          <div class="p-2 rounded-lg bg-slate-950/50 border border-slate-800">
+            <span class="block text-[10px] text-slate-400">ABSENT</span>
+            <span class="font-bold text-rose-400 text-sm">{{ card.counts.absent }}</span>
+          </div>
+        </div>
+
+        <div class="mt-3 flex items-center justify-between text-xs text-slate-300 pt-2 border-t border-slate-800">
+          <span>Attendance Rate:</span>
+          <span class="font-bold font-mono {% if card.rate is not None and card.rate >= 90 %}text-emerald-400{% elif card.rate is not None %}text-amber-400{% else %}text-slate-400{% endif %}">
+            {% if card.rate is not None %}{{ card.rate }}%{% else %}—{% endif %}
+          </span>
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- Card Action -->
+      <div class="pt-2">
+        {% if card.state == 'CLOSED' or card.state == 'NOT_WORKING_DAY' and not card.session %}
+        <div class="text-[11px] text-slate-500 text-center py-2">Register unavailable</div>
+        {% elif can_take %}
+        <a href="{% url 'attendance:staff_take_attendance' date_str=date|date:'Y-m-d' shift_id=card.shift.id %}"
+           class="w-full block text-center py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/30 transition">
+          {% if card.state == 'SUBMITTED' %}View Register{% else %}Take Register{% endif %}
+        </a>
+        {% else %}
+        <a href="{% url 'attendance:staff_take_attendance' date_str=date|date:'Y-m-d' shift_id=card.shift.id %}"
+           class="w-full block text-center py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition">
+          View Register
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Missing Registers Panel -->
+  {% if missing_registers %}
+  <div class="bg-amber-950/20 border border-amber-800/80 rounded-2xl p-5 shadow-lg space-y-3">
+    <div class="flex items-center gap-2 text-amber-300 font-bold text-sm">
+      <svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+      Missing Registers ({{ missing_registers|length }})
+    </div>
+    <p class="text-xs text-slate-300">
+      The following shifts for {{ date|date:"F j, Y" }} have not yet been submitted:
+    </p>
+    <div class="flex flex-wrap gap-2">
+      {% for mr in missing_registers %}
+      <a href="{% url 'attendance:staff_take_attendance' date_str=mr.date|date:'Y-m-d' shift_id=mr.shift.id %}"
+         class="px-3 py-1.5 rounded-xl bg-amber-900/60 hover:bg-amber-900 border border-amber-700 text-amber-200 text-xs font-semibold transition flex items-center gap-2">
+        <span>{{ mr.shift.name }}</span>
+        <span class="text-[10px] uppercase font-mono px-1.5 py-0.2 bg-amber-950 rounded">[{{ mr.state }}]</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Daily Staff Details Tabbed List (Absent, Late, Excused, On-Leave) -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden" x-data="{ tab: 'absent' }">
+    <div class="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-sm font-bold text-white uppercase tracking-wider">Staff Attendance Breakdown for {{ date|date:"M j, Y" }}</h2>
+      <div class="flex space-x-2 text-xs font-semibold">
+        <button @click="tab = 'absent'" :class="tab === 'absent' ? 'bg-rose-900/80 text-rose-200 border-rose-700' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-transparent'" class="px-3 py-1.5 rounded-lg border transition">
+          Absent ({{ absent_list|length }})
+        </button>
+        <button @click="tab = 'late'" :class="tab === 'late' ? 'bg-amber-900/80 text-amber-200 border-amber-700' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-transparent'" class="px-3 py-1.5 rounded-lg border transition">
+          Late ({{ late_list|length }})
+        </button>
+        <button @click="tab = 'excused'" :class="tab === 'excused' ? 'bg-blue-900/80 text-blue-200 border-blue-700' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-transparent'" class="px-3 py-1.5 rounded-lg border transition">
+          Excused ({{ excused_list|length }})
+        </button>
+        <button @click="tab = 'on_leave'" :class="tab === 'on_leave' ? 'bg-purple-900/80 text-purple-200 border-purple-700' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-transparent'" class="px-3 py-1.5 rounded-lg border transition">
+          On Leave ({{ on_leave_list|length }})
+        </button>
+      </div>
+    </div>
+
+    <div class="p-4">
+      <!-- Absent Table -->
+      <div x-show="tab === 'absent'">
+        {% if absent_list %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/60 uppercase text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">Staff Member</th>
+                <th class="py-2.5 px-3">Position</th>
+                <th class="py-2.5 px-3">Shift</th>
+                <th class="py-2.5 px-3">Note</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              {% for a in absent_list %}
+              <tr>
+                <td class="py-2.5 px-3 font-semibold text-slate-100">
+                  <a href="{% url 'attendance:staff_member_attendance' pk=a.staff.id %}" class="hover:text-indigo-400">{{ a.staff_name }}</a>
+                  <span class="text-slate-400 font-mono text-[11px] block">{{ a.staff_number }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-300">{{ a.position_title }}</td>
+                <td class="py-2.5 px-3 text-slate-300 font-mono">{{ a.shift_name }}</td>
+                <td class="py-2.5 px-3 text-slate-400 italic">{{ a.note|default:"—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-4 text-center">No staff recorded as Absent for this date.</p>
+        {% endif %}
+      </div>
+
+      <!-- Late Table -->
+      <div x-show="tab === 'late'" style="display: none;">
+        {% if late_list %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/60 uppercase text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">Staff Member</th>
+                <th class="py-2.5 px-3">Position</th>
+                <th class="py-2.5 px-3">Shift</th>
+                <th class="py-2.5 px-3">Check-in Time</th>
+                <th class="py-2.5 px-3">Minutes Late</th>
+                <th class="py-2.5 px-3">Note</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              {% for l in late_list %}
+              <tr>
+                <td class="py-2.5 px-3 font-semibold text-slate-100">
+                  <a href="{% url 'attendance:staff_member_attendance' pk=l.staff.id %}" class="hover:text-indigo-400">{{ l.staff_name }}</a>
+                  <span class="text-slate-400 font-mono text-[11px] block">{{ l.staff_number }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-300">{{ l.position_title }}</td>
+                <td class="py-2.5 px-3 text-slate-300 font-mono">{{ l.shift_name }}</td>
+                <td class="py-2.5 px-3 text-amber-400 font-mono font-semibold">{{ l.check_in_time|default:"—" }}</td>
+                <td class="py-2.5 px-3 text-amber-300 font-mono">
+                  {% if l.minutes_late is not None %}{{ l.minutes_late }} min{% else %}—{% endif %}
+                </td>
+                <td class="py-2.5 px-3 text-slate-400 italic">{{ l.note|default:"—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-4 text-center">No staff recorded as Late for this date.</p>
+        {% endif %}
+      </div>
+
+      <!-- Excused Table -->
+      <div x-show="tab === 'excused'" style="display: none;">
+        {% if excused_list %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/60 uppercase text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">Staff Member</th>
+                <th class="py-2.5 px-3">Position</th>
+                <th class="py-2.5 px-3">Shift</th>
+                <th class="py-2.5 px-3">Reason / Note</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              {% for e in excused_list %}
+              <tr>
+                <td class="py-2.5 px-3 font-semibold text-slate-100">
+                  <a href="{% url 'attendance:staff_member_attendance' pk=e.staff.id %}" class="hover:text-indigo-400">{{ e.staff_name }}</a>
+                  <span class="text-slate-400 font-mono text-[11px] block">{{ e.staff_number }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-300">{{ e.position_title }}</td>
+                <td class="py-2.5 px-3 text-slate-300 font-mono">{{ e.shift_name }}</td>
+                <td class="py-2.5 px-3 text-blue-300 italic">{{ e.note|default:"—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-4 text-center">No staff recorded as Excused for this date.</p>
+        {% endif %}
+      </div>
+
+      <!-- On Leave Table -->
+      <div x-show="tab === 'on_leave'" style="display: none;">
+        {% if on_leave_list %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/60 uppercase text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">Staff Member</th>
+                <th class="py-2.5 px-3">Position</th>
+                <th class="py-2.5 px-3">Shift</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              {% for ol in on_leave_list %}
+              <tr>
+                <td class="py-2.5 px-3 font-semibold text-slate-100">
+                  <a href="{% url 'attendance:staff_member_attendance' pk=ol.staff.id %}" class="hover:text-indigo-400">{{ ol.staff_name }}</a>
+                  <span class="text-slate-400 font-mono text-[11px] block">{{ ol.staff_number }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-300">{{ ol.position_title }}</td>
+                <td class="py-2.5 px-3 text-slate-300 font-mono">{{ ol.shift_name }}</td>
+                <td class="py-2.5 px-3 text-purple-300 font-semibold">On Leave</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-4 text-center">No staff recorded as On Leave for this date.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Special Working Day Modal -->
+  <div x-show="showSpecialDayModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4" style="display: none;">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Open Special Working Day</h3>
+        <button @click="showSpecialDayModal = false" class="text-slate-400 hover:text-slate-200">✕</button>
+      </div>
+      <p class="text-xs text-slate-300">
+        Opening a register on a non-teaching day (e.g. weekend training or parent-teacher meeting) requires an explicit reason.
+      </p>
+
+      <form action="{% url 'attendance:staff_open_special_day' %}" method="post" class="space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Date *</label>
+          <input type="date" name="date" value="{{ date|date:'Y-m-d' }}" required class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500 font-mono">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Shift *</label>
+          <select name="shift_id" required class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500">
+            {% for s in all_shifts %}
+            <option value="{{ s.id }}">{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Reason for Special Working Day *</label>
+          <textarea name="reason" required rows="2" placeholder="e.g. Mandatory staff development workshop / Exam grading session" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500"></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" @click="showSpecialDayModal = false" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/30">
+            Open Register
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

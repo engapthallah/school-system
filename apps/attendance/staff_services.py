@@ -106,7 +106,8 @@ def open_staff_session(
     date: datetime.date,
     shift: Shift,
     actor,
-    special_day_reason: Optional[str] = None
+    special_day_reason: Optional[str] = None,
+    request=None
 ) -> StaffAttendanceSession:
     """Open a staff attendance session per Section 4.1 & 4.8.
     
@@ -170,6 +171,7 @@ def open_staff_session(
             apply_staff_session_counts(session)
 
             record_audit_event(
+                request=request,
                 actor=actor,
                 event_type="staff_attendance.session_opened",
                 object_type="StaffAttendanceSession",
@@ -199,14 +201,17 @@ def open_staff_session(
 def open_special_day(
     date: datetime.date,
     shift: Shift,
-    special_day_reason: str,
-    actor
+    special_day_reason: Optional[str] = None,
+    actor=None,
+    reason: Optional[str] = None,
+    request=None
 ) -> StaffAttendanceSession:
     """Convenience alias for open_staff_session with a special working day reason (Section 4.8)."""
-    return open_staff_session(date, shift, actor, special_day_reason=special_day_reason)
+    eff_reason = reason if reason is not None else special_day_reason
+    return open_staff_session(date, shift, actor, special_day_reason=eff_reason, request=request)
 
 
-def refresh_staff_roster(session: StaffAttendanceSession, actor) -> Dict[str, Any]:
+def refresh_staff_roster(session: StaffAttendanceSession, actor, request=None) -> Dict[str, Any]:
     """Refresh the roster for an OPEN staff session per Section 4.2.
     
     Adds records for staff who now belong to the expected roster.
@@ -275,7 +280,8 @@ def mark_staff(
     status: str,
     check_in_time: Optional[datetime.time] = None,
     note: str = '',
-    actor=None
+    actor=None,
+    request=None
 ) -> StaffAttendanceRecord:
     """Mark a staff member's attendance in an OPEN session per Section 4.3.
     
@@ -318,7 +324,7 @@ def mark_staff(
     return record
 
 
-def mark_all_unmarked_present(session: StaffAttendanceSession, actor) -> int:
+def mark_all_unmarked_present(session: StaffAttendanceSession, actor, request=None) -> int:
     """Bulk mark all UNMARKED records as PRESENT per Section 4.4.
     
     Touches only UNMARKED records that are not the actor's own.
@@ -348,6 +354,7 @@ def mark_all_unmarked_present(session: StaffAttendanceSession, actor) -> int:
         apply_staff_session_counts(session)
 
         record_audit_event(
+            request=request,
             actor=actor,
             event_type="staff_attendance.marked_all_present",
             object_type="StaffAttendanceSession",
@@ -361,7 +368,7 @@ def mark_all_unmarked_present(session: StaffAttendanceSession, actor) -> int:
     return updated_count
 
 
-def submit_staff_session(session: StaffAttendanceSession, actor) -> StaffAttendanceSession:
+def submit_staff_session(session: StaffAttendanceSession, actor, request=None) -> StaffAttendanceSession:
     """Submit a staff attendance session per Section 4.5.
     
     Locks the session row.
@@ -394,6 +401,7 @@ def submit_staff_session(session: StaffAttendanceSession, actor) -> StaffAttenda
         locked_session.save(update_fields=['status', 'submitted_by', 'submitted_at', 'updated_at'])
 
         record_audit_event(
+            request=request,
             actor=actor,
             event_type="staff_attendance.session_submitted",
             object_type="StaffAttendanceSession",
@@ -420,7 +428,8 @@ def correct_staff_record(
     new_note: str = '',
     new_check_in_time: Optional[datetime.time] = None,
     reason: str = '',
-    actor=None
+    actor=None,
+    request=None
 ) -> StaffAttendanceCorrection:
     """Correct a SUBMITTED staff attendance record per Section 2.8 & 4.6.
     
@@ -507,6 +516,7 @@ def correct_staff_record(
         apply_staff_session_counts(locked_session)
 
         record_audit_event(
+            request=request,
             actor=actor,
             event_type="staff_attendance.record_corrected",
             object_type="StaffAttendanceRecord",

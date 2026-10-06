@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block title %}My Attendance - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+
+  <!-- Breadcrumbs -->
+  <nav class="flex items-center text-xs font-semibold text-slate-400 space-x-2">
+    <a href="{% url 'core:dashboard' %}" class="hover:text-slate-200">Home</a>
+    <span>/</span>
+    <span class="text-indigo-400">My Attendance</span>
+  </nav>
+
+  <!-- Hero Card -->
+  <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+    <div class="flex items-center gap-4">
+      <div class="w-14 h-14 rounded-full bg-slate-800 border-2 border-indigo-500/30 flex items-center justify-center font-bold text-slate-300 text-lg overflow-hidden flex-shrink-0">
+        {% if staff.photo %}
+        <img src="{% url 'staff:serve_photo' pk=staff.id %}" class="w-full h-full object-cover" alt="{{ staff.full_name }}">
+        {% else %}
+        <span>{{ staff.first_name|first }}{{ staff.last_name|first }}</span>
+        {% endif %}
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold text-white">{{ staff.full_name }}</h1>
+        <p class="text-xs text-slate-400 font-mono mt-0.5">
+          {{ staff.staff_number }} • {{ staff.position.title }} ({{ staff.position.get_category_display }})
+        </p>
+      </div>
+    </div>
+
+    <div>
+      <span class="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">
+        Status: <strong class="text-white">{{ staff.get_status_display }}</strong>
+      </span>
+    </div>
+  </div>
+
+  <!-- Summary Cards Grid -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Present</span>
+      <span class="block text-2xl font-bold font-mono text-emerald-400 mt-1">{{ summary.present_count }}</span>
+    </div>
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Late</span>
+      <span class="block text-2xl font-bold font-mono text-amber-400 mt-1">{{ summary.late_count }}</span>
+    </div>
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Absent</span>
+      <span class="block text-2xl font-bold font-mono text-rose-400 mt-1">{{ summary.absent_count }}</span>
+    </div>
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Excused</span>
+      <span class="block text-2xl font-bold font-mono text-blue-400 mt-1">{{ summary.excused_count }}</span>
+    </div>
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">On Leave</span>
+      <span class="block text-2xl font-bold font-mono text-purple-400 mt-1">{{ summary.on_leave_count }}</span>
+    </div>
+    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-center">
+      <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Rate</span>
+      <span class="block text-2xl font-bold font-mono text-white mt-1">
+        {% if summary.rate is not None %}{{ summary.rate }}%{% else %}—{% endif %}
+      </span>
+    </div>
+  </div>
+
+  <!-- Range Filter -->
+  <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl shadow-md">
+    <form method="get" class="flex flex-wrap items-center gap-3">
+      <div class="flex items-center gap-2">
+        <label class="text-xs font-semibold text-slate-300">Start Date:</label>
+        <input type="date" name="start" value="{{ start_date|date:'Y-m-d' }}" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 font-mono">
+      </div>
+      <div class="flex items-center gap-2">
+        <label class="text-xs font-semibold text-slate-300">End Date:</label>
+        <input type="date" name="end" value="{{ end_date|date:'Y-m-d' }}" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 font-mono">
+      </div>
+      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+        Filter
+      </button>
+    </form>
+  </div>
+
+  <!-- Day-by-Day Attendance Table -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+      <h2 class="text-sm font-bold text-white uppercase tracking-wider">My Attendance History (Submitted Registers)</h2>
+      <span class="text-xs text-slate-400 font-mono">{{ summary.total_records }} days recorded</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-950/60 uppercase text-slate-400 font-semibold border-b border-slate-800">
+          <tr>
+            <th class="py-3 px-4">Date</th>
+            <th class="py-3 px-4">Shift</th>
+            <th class="py-3 px-4 text-center">Status</th>
+            <th class="py-3 px-4">Check-in Time</th>
+            <th class="py-3 px-4">Minutes Late</th>
+            <th class="py-3 px-4">My Note</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for r in records %}
+          <tr class="hover:bg-slate-850/50 transition">
+            <td class="py-2.5 px-4 font-mono text-slate-200">{{ r.date|date:"Y-m-d (D)" }}</td>
+            <td class="py-2.5 px-4 text-slate-300 font-mono">{{ r.shift_name }}</td>
+            <td class="py-2.5 px-4 text-center">
+              {% if r.status == 'PRESENT' %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">Present</span>
+              {% elif r.status == 'LATE' %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-950 text-amber-300 border border-amber-800">Late</span>
+              {% elif r.status == 'ABSENT' %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950 text-rose-300 border border-rose-800">Absent</span>
+              {% elif r.status == 'EXCUSED' %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-950 text-blue-300 border border-blue-800">Excused</span>
+              {% elif r.status == 'ON_LEAVE' %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-950 text-purple-300 border border-purple-800">On Leave</span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 px-4 font-mono text-slate-300">{{ r.check_in_time|default:"—" }}</td>
+            <td class="py-2.5 px-4 font-mono">
+              {% if r.minutes_late is not None and r.minutes_late > 0 %}
+              <span class="text-amber-400 font-semibold">{{ r.minutes_late }} min</span>
+              {% else %}
+              <span class="text-slate-500">—</span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 px-4 text-slate-300 italic">{{ r.note|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="py-8 text-center text-slate-400">
+              No submitted attendance records found for this period.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    {% if total_pages > 1 %}
+    <div class="p-4 border-t border-slate-800 flex items-center justify-between text-xs">
+      <span class="text-slate-400">Page {{ page }} of {{ total_pages }}</span>
+      <div class="flex gap-2">
+        {% if page > 1 %}
+        <a href="?start={{ start_date|date:'Y-m-d' }}&end={{ end_date|date:'Y-m-d' }}&page={{ page|add:'-1' }}" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Previous</a>
+        {% endif %}
+        {% if page < total_pages %}
+        <a href="?start={{ start_date|date:'Y-m-d' }}&end={{ end_date|date:'Y-m-d' }}&page={{ page|add:'1' }}" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Next</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

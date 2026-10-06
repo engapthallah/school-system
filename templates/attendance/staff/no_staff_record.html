@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}My Attendance - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto py-12 text-center space-y-4">
+  <div class="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 mx-auto flex items-center justify-center text-slate-400">
+    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+  </div>
+  <h1 class="text-xl font-bold text-white">No Linked Staff Record Found</h1>
+  <p class="text-xs text-slate-400 max-w-md mx-auto">
+    Your user account is not currently linked to an active staff member profile.
+    Staff attendance history is only available to accounts that represent employed staff members.
+  </p>
+  <div class="pt-4">
+    <a href="{% url 'core:dashboard' %}" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition">
+      Return to Dashboard
+    </a>
+  </div>
+</div>
+{% endblock %}

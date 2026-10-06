@@ -1,0 +1,29 @@
+<div id="live-counters" class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs font-semibold" hx-swap-oob="true">
+  <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
+    Total: <span class="text-white font-mono">{{ session.roster_count }}</span>
+  </span>
+  <span class="px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-800 text-emerald-300">
+    Present: <span class="text-white font-mono">{{ session.present_count }}</span>
+  </span>
+  <span class="px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-800 text-amber-300">
+    Late: <span class="text-white font-mono">{{ session.late_count }}</span>
+  </span>
+  <span class="px-2.5 py-1 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-300">
+    Absent: <span class="text-white font-mono">{{ session.absent_count }}</span>
+  </span>
+  <span class="px-2.5 py-1 rounded-lg bg-blue-950/60 border border-blue-800 text-blue-300">
+    Excused: <span class="text-white font-mono">{{ session.excused_count }}</span>
+  </span>
+  <span class="px-2.5 py-1 rounded-lg bg-purple-950/60 border border-purple-800 text-purple-300">
+    On Leave: <span class="text-white font-mono">{{ session.on_leave_count }}</span>
+  </span>
+  {% if session.unmarked_count > 0 %}
+  <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-400 font-bold animate-pulse">
+    Unmarked: <span class="font-mono">{{ session.unmarked_count }}</span>
+  </span>
+  {% else %}
+  <span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 font-bold">
+    All Marked ✓
+  </span>
+  {% endif %}
+</div>

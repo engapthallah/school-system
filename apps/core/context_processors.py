@@ -121,6 +121,23 @@ def site_context(request):
                 'icon': 'profile',
             })
 
+    # 9. Staff attendance (Admin and Head Teacher via staff_attendance.view_all)
+    if user_has_permission(user, 'staff_attendance.view_all'):
+        nav_items.append({
+            'title': 'Staff attendance',
+            'url_name': 'attendance:staff_dashboard',
+            'icon': 'attendance',
+        })
+
+    # 10. My attendance (Any user with a linked staff record)
+    linked_staff = getattr(user, 'staff_member', None)
+    if linked_staff:
+        nav_items.append({
+            'title': 'My attendance',
+            'url_name': 'attendance:my_attendance',
+            'icon': 'attendance',
+        })
+
     return {
         'SCHOOL_NAME': school_name,
         'sidebar_nav_items': nav_items,

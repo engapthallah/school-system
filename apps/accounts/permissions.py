@@ -47,6 +47,14 @@ class PermissionCode:
     ATTENDANCE_EXPORT = 'attendance.export'
     ATTENDANCE_VIEW_NOTES = 'attendance.view_notes'
 
+    STAFF_ATTENDANCE_TAKE = 'staff_attendance.take'
+    STAFF_ATTENDANCE_CORRECT = 'staff_attendance.correct'
+    STAFF_ATTENDANCE_VIEW_ALL = 'staff_attendance.view_all'
+    STAFF_ATTENDANCE_EXPORT = 'staff_attendance.export'
+    STAFF_ATTENDANCE_VIEW_NOTES = 'staff_attendance.view_notes'
+    STAFF_ATTENDANCE_VIEW_OWN = 'staff_attendance.view_own'
+    STAFF_ATTENDANCE_CONFIGURE_SPECIAL_DAY = 'staff_attendance.configure_special_day'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
@@ -57,6 +65,8 @@ ROLE_PERMISSIONS = {
         'timetable.view', 'timetable.manage', 'timetable.configure', 'timetable.view_own',
         'attendance.take_on_behalf', 'attendance.view_all', 'attendance.correct', 'attendance.configure',
         'attendance.export', 'attendance.view_notes', 'attendance.view_section', 'attendance.take',
+        'staff_attendance.take', 'staff_attendance.correct', 'staff_attendance.view_all',
+        'staff_attendance.export', 'staff_attendance.view_notes', 'staff_attendance.configure_special_day',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
