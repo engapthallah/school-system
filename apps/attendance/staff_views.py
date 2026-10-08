@@ -316,7 +316,7 @@ class StaffRefreshRosterHTMXView(StaffAttendancePermissionMixin, View):
         try:
             res = refresh_staff_roster(session, actor=request.user, request=request)
             added = res['added_count']
-            outside = len(res['outside_staff'])
+            outside = len(res.get('outside_roster', []))
             messages.success(request, f"Roster refreshed: {added} added, {outside} no longer in roster.")
         except ValidationError as err:
             err_msg = err.messages[0] if hasattr(err, 'messages') else str(err)

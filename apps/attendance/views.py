@@ -863,10 +863,11 @@ class StudentAttendanceTabView(View):
         elif RoleCode.TEACHER in user.roles.values_list('code', flat=True):
             from apps.staff.selectors import get_assigned_section_ids_for_teacher
             teacher_sec_ids = get_assigned_section_ids_for_teacher(user)
+            from apps.students.models import EnrollmentStatus
             has_perm = Enrollment.objects.filter(
                 student=student,
                 section_id__in=teacher_sec_ids,
-                is_active=True
+                status=EnrollmentStatus.ENROLLED
             ).exists()
 
         if not has_perm:

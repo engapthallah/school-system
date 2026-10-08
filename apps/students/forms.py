@@ -38,3 +38,33 @@ class GuardianForm(forms.ModelForm):
             'address': forms.Textarea(attrs={'class': 'input-field', 'rows': 2}),
             'national_id_number': forms.TextInput(attrs={'class': 'input-field'}),
         }
+
+    def clean_phone_number(self):
+        import phonenumbers
+        from apps.accounts.utils import normalize_phone_number
+        phone = self.cleaned_data.get('phone_number', '').strip()
+        if not phone:
+            raise forms.ValidationError("Phone number is required.")
+        normalized = normalize_phone_number(phone)
+        try:
+            parsed = phonenumbers.parse(normalized, None)
+            if not phonenumbers.is_valid_number(parsed) and phonenumbers.is_possible_number(parsed):
+                self.phone_warning = "Phone number is possible but failed strict validity check."
+        except Exception:
+            pass
+        return normalized
+
+    def clean_alternate_phone(self):
+        import phonenumbers
+        from apps.accounts.utils import normalize_phone_number
+        phone = self.cleaned_data.get('alternate_phone', '').strip()
+        if not phone:
+            return ""
+        normalized = normalize_phone_number(phone)
+        try:
+            parsed = phonenumbers.parse(normalized, None)
+            if not phonenumbers.is_valid_number(parsed) and phonenumbers.is_possible_number(parsed):
+                self.alternate_phone_warning = "Alternate phone number is possible but failed strict validity check."
+        except Exception:
+            pass
+        return normalized

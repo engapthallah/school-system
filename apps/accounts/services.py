@@ -21,7 +21,7 @@ def record_auth_event(request, event_type, user=None, username_attempted='', det
     
     return AuthEvent.objects.create(
         user=user if user and user.is_authenticated else None,
-        username_or_phone_attempted=username_attempted or (user.phone_number if user else ''),
+        username_or_phone_attempted=username_attempted or (getattr(user, 'phone_number', '') if (user and user.is_authenticated) else ''),
         event_type=event_type,
         ip_address=ip_address,
         user_agent=user_agent,

@@ -6,6 +6,16 @@ from django.core.exceptions import ValidationError
 logger = logging.getLogger(__name__)
 
 
+def mask_phone_number(phone):
+    """Mask all but the last 3 digits of a phone number for secure logging."""
+    if not phone:
+        return ""
+    p = str(phone).strip()
+    if len(p) <= 3:
+        return "***"
+    return f"{'*' * (len(p) - 3)}{p[-3:]}"
+
+
 def normalize_phone_number(raw_phone, default_region=None):
     """Normalize phone number to E.164 format using phonenumbers library and DEFAULT_PHONE_REGION."""
     if not raw_phone:
@@ -20,17 +30,20 @@ def normalize_phone_number(raw_phone, default_region=None):
     try:
         parsed = phonenumbers.parse(cleaned, region)
     except phonenumbers.NumberParseException as e:
-        raise ValidationError(f"Could not parse phone number '{raw_phone}': {str(e)}")
+        masked = mask_phone_number(raw_phone)
+        raise ValidationError(f"Could not parse phone number '{masked}': {str(e)}")
 
     is_valid = phonenumbers.is_valid_number(parsed)
     is_possible = phonenumbers.is_possible_number(parsed)
 
     if not is_valid:
         if is_possible:
-            logger.warning(f"Phone number '{raw_phone}' is possible but failed strict validity check. Formatting to E.164.")
+            masked = mask_phone_number(raw_phone)
+            logger.warning(f"Phone number '{masked}' is possible but failed strict validity check. Formatting to E.164.")
             return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
         else:
-            raise ValidationError(f"Invalid phone number format: '{raw_phone}'")
+            masked = mask_phone_number(raw_phone)
+            raise ValidationError(f"Invalid phone number format: '{masked}'")
 
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
