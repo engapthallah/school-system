@@ -533,7 +533,7 @@ def place_entry(
 
     teacher = assignment.staff
 
-    if teacher.status == StaffStatus.LEFT:
+    if teacher.status in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
         raise ValidationError(f"Teacher {teacher.full_name} has left and cannot be scheduled.")
 
     if not teacher.shifts.filter(pk=section.shift_id).exists():
@@ -662,7 +662,7 @@ def move_entry(
         raise ValidationError("Period does not belong to the section's shift.")
 
     teacher = entry.staff
-    if teacher.status == StaffStatus.LEFT:
+    if teacher.status in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
         raise ValidationError(f"Teacher {teacher.full_name} has left and cannot be scheduled.")
 
     warnings = []

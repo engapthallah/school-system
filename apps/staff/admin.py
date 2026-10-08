@@ -1,8 +1,8 @@
 from django.contrib import admin
 from simple_history.admin import SimpleHistoryAdmin
 from apps.staff.models import (
-    Position, StaffCounter, StaffMember, StaffStatusChange,
-    ClassTeacherAssignment, SubjectTeacherAssignment
+    StaffCategory, Position, StaffCounter, StaffMember, StaffShiftAssignment,
+    StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment, StaffDocument
 )
 
 
@@ -26,6 +26,13 @@ class ReadOnlyAdminMixin:
         return actions
 
 
+@admin.register(StaffCategory)
+class StaffCategoryAdmin(ReadOnlyAdminMixin, SimpleHistoryAdmin):
+    list_display = ('name', 'code', 'order', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'code')
+
+
 @admin.register(Position)
 class PositionAdmin(ReadOnlyAdminMixin, SimpleHistoryAdmin):
     list_display = ('title', 'category', 'default_role_code', 'is_active', 'order')
@@ -41,9 +48,23 @@ class StaffCounterAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
 
 @admin.register(StaffMember)
 class StaffMemberAdmin(ReadOnlyAdminMixin, SimpleHistoryAdmin):
-    list_display = ('staff_number', 'first_name', 'last_name', 'position', 'status', 'employment_type', 'hire_date', 'user', 'is_archived')
-    list_filter = ('status', 'position__category', 'position', 'employment_type', 'is_archived')
+    list_display = ('staff_number', 'first_name', 'last_name', 'position', 'status', 'employment_type', 'hire_date', 'user')
+    list_filter = ('status', 'position__category', 'position', 'employment_type')
     search_fields = ('staff_number', 'first_name', 'last_name', 'phone_number', 'email')
+
+
+@admin.register(StaffShiftAssignment)
+class StaffShiftAssignmentAdmin(ReadOnlyAdminMixin, SimpleHistoryAdmin):
+    list_display = ('staff', 'shift', 'start_date', 'end_date', 'is_active')
+    list_filter = ('is_active', 'shift')
+    search_fields = ('staff__staff_number', 'staff__first_name', 'staff__last_name')
+
+
+@admin.register(StaffDocument)
+class StaffDocumentAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('staff', 'document_type', 'original_filename', 'file_size', 'uploaded_at', 'is_archived')
+    list_filter = ('document_type', 'is_archived')
+    search_fields = ('staff__staff_number', 'original_filename')
 
 
 @admin.register(StaffStatusChange)

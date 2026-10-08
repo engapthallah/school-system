@@ -75,7 +75,9 @@ class StaffMemberForm(forms.ModelForm):
         if not phone:
             raise ValidationError("Phone number is required.")
 
-        normalized = normalize_phone_number(phone)
+        from django.conf import settings
+        default_region = getattr(settings, 'DEFAULT_PHONE_REGION', 'SO')
+        normalized = normalize_phone_number(phone, default_region=default_region)
         try:
             parsed = phonenumbers.parse(normalized, None)
             if not phonenumbers.is_valid_number(parsed) and phonenumbers.is_possible_number(parsed):
@@ -92,14 +94,18 @@ class StaffStatusChangeForm(forms.Form):
         widget=forms.Select(attrs={'class': 'input-field'})
     )
     separation_reason = forms.ChoiceField(
-        choices=[('', '-- Select Separation Reason --')] + list(StaffMember._meta.get_field('status').model.objects.none() or [
+        choices=[('', '-- Select Separation Reason --'),
             ('RESIGNED', 'Resigned'),
             ('TERMINATED', 'Terminated'),
             ('RETIRED', 'Retired'),
             ('CONTRACT_ENDED', 'Contract Ended')
-        ]),
+        ],
         required=False,
         widget=forms.Select(attrs={'class': 'input-field'})
+    )
+    effective_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={'type': 'date', 'class': 'input-field'})
     )
     reason = forms.CharField(
         required=True,

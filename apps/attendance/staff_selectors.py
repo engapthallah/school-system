@@ -194,7 +194,7 @@ def expected_staff(date: datetime.date, shift: Shift) -> ExpectedStaffResult:
                 reason='SUSPENDED',
                 description="Staff member was suspended on this date."
             ))
-        elif status_on_dt == StaffStatus.LEFT:
+        elif status_on_dt in (StaffStatus.RESIGNED, StaffStatus.TERMINATED) or status_on_dt == 'LEFT':
             not_included.append(NotIncludedStaffItem(
                 staff=staff,
                 reason='LEFT',

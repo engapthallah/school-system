@@ -1,20 +1,22 @@
 import secrets
 import string
 from datetime import date
-from django.db import transaction
+from django.db import transaction, models
+from django.db.models import Q
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.conf import settings
 
 from apps.core.services import record_audit_event
 from apps.accounts.models import User, Role
-from apps.accounts.permissions import RoleCode, user_has_any_role
+from apps.accounts.permissions import RoleCode, user_has_any_role, user_has_permission, PermissionCode
 from apps.accounts.services import create_user_account, deactivate_user
 from apps.accounts.utils import normalize_phone_number
 from apps.academics.models import Shift, Subject, Section, GradeLevelSubject, AcademicYear
 from apps.students.services import validate_and_process_upload
 from apps.staff.models import (
-    Position, PositionCategory, StaffCounter, StaffMember, StaffStatus,
-    SeparationReason, StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment
+    StaffCategory, Position, StaffCounter, StaffMember, StaffStatus,
+    SeparationReason, StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment,
+    StaffShiftAssignment, StaffDocument
 )
 
 _SUBJECT_ASSIGNMENT_LISTENERS = []
@@ -117,10 +119,10 @@ def find_duplicate_staff(first_name, last_name, date_of_birth=None, phone_number
     """
     Duplicate detection for staff creation/updating:
     - Same first + last name and date of birth
-    - Same phone number on another non-LEFT staff member
+    - Same phone number on another non-separated staff member
     """
     duplicates = []
-    qs = StaffMember.objects.filter(is_archived=False).exclude(status=StaffStatus.LEFT)
+    qs = StaffMember.objects.exclude(status__in=[StaffStatus.RESIGNED, StaffStatus.TERMINATED])
     if exclude_id:
         qs = qs.exclude(id=exclude_id)
 
@@ -158,7 +160,7 @@ def find_duplicate_staff(first_name, last_name, date_of_birth=None, phone_number
 def create_staff_member(data, actor, acknowledged_duplicates=False, create_login=False, roles=None, request=None):
     """
     Creates a new staff member profile with field validation, atomic staff number generation,
-    duplicate check, and audit event recording.
+    shift assignments, duplicate check, and audit event recording.
     """
     first_name = data.get('first_name', '').strip()
     last_name = data.get('last_name', '').strip()
@@ -178,12 +180,13 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
     if not raw_phone:
         raise ValidationError("Phone number is required.")
 
-    # Phone normalization
-    normalized_phone = normalize_phone_number(raw_phone)
+    # Phone normalization using settings-configured default region
+    default_region = getattr(settings, 'DEFAULT_PHONE_REGION', 'SO')
+    normalized_phone = normalize_phone_number(raw_phone, default_region=default_region)
 
     # Position validation
     try:
-        position = Position.objects.get(id=position_id, is_active=True)
+        position = Position.objects.select_related('category').get(id=position_id, is_active=True)
     except (Position.DoesNotExist, ValueError, TypeError):
         raise ValidationError({'position': "A valid active position must be selected."})
 
@@ -251,6 +254,14 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
 
     if shifts:
         staff.shifts.set(shifts)
+        for s in shifts:
+            StaffShiftAssignment.objects.create(
+                staff=staff,
+                shift=s,
+                start_date=hire_date if isinstance(hire_date, date) else date.today(),
+                is_active=True
+            )
+
     if specialisations:
         staff.specialisations.set(specialisations)
 
@@ -279,7 +290,7 @@ def create_staff_member(data, actor, acknowledged_duplicates=False, create_login
             'staff_number': staff.staff_number,
             'full_name': staff.full_name,
             'position': position.title,
-            'category': position.category,
+            'category': position.category.name if position.category else '',
         }
     )
 
@@ -366,6 +377,20 @@ def update_staff_member(staff, data, actor, request=None):
         if set(old_shift_names) != set(new_shift_names):
             changes['shifts'] = {'old': old_shift_names, 'new': new_shift_names}
             staff.shifts.set(new_shifts)
+            today = date.today()
+            # Deactivate removed shift assignments
+            staff.shift_assignments.filter(shift__in=removed_shifts, is_active=True).update(is_active=False, end_date=today)
+            # Create or reactivate added shift assignments
+            added_shifts = [s for s in new_shifts if s not in current_shifts]
+            for s in added_shifts:
+                sa = staff.shift_assignments.filter(shift=s).first()
+                if sa:
+                    sa.is_active = True
+                    sa.start_date = today
+                    sa.end_date = None
+                    sa.save(update_fields=['is_active', 'start_date', 'end_date'])
+                else:
+                    StaffShiftAssignment.objects.create(staff=staff, shift=s, start_date=today, is_active=True)
 
     if 'specialisation_ids' in data:
         new_specs = list(Subject.objects.filter(id__in=data['specialisation_ids'], is_active=True))
@@ -387,18 +412,22 @@ def update_staff_member(staff, data, actor, request=None):
 
 
 ALLOWED_STATUS_TRANSITIONS = {
-    StaffStatus.ACTIVE: [StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED, StaffStatus.LEFT],
-    StaffStatus.ON_LEAVE: [StaffStatus.ACTIVE, StaffStatus.SUSPENDED, StaffStatus.LEFT],
-    StaffStatus.SUSPENDED: [StaffStatus.ACTIVE, StaffStatus.ON_LEAVE, StaffStatus.LEFT],
-    StaffStatus.LEFT: [],  # Only through rehire_staff
+    StaffStatus.ACTIVE: [StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED, StaffStatus.RESIGNED, StaffStatus.TERMINATED],
+    StaffStatus.ON_LEAVE: [StaffStatus.ACTIVE, StaffStatus.SUSPENDED, StaffStatus.RESIGNED, StaffStatus.TERMINATED],
+    StaffStatus.SUSPENDED: [StaffStatus.ACTIVE, StaffStatus.ON_LEAVE, StaffStatus.RESIGNED, StaffStatus.TERMINATED],
+    StaffStatus.RESIGNED: [],  # Only through reinstate_staff
+    StaffStatus.TERMINATED: [],  # Only through reinstate_staff
 }
 
 
 @transaction.atomic
-def update_staff_status(staff, new_status, reason, actor, separation_reason=None, request=None):
+def update_staff_status(staff, new_status, reason, actor, separation_reason=None, effective_date=None, request=None):
     """
-    Updates staff status enforcing transition rules, ending active assignments on LEFT,
-    deactivating linked login, and recording StaffStatusChange and AuditEvent.
+    Updates staff status enforcing transition rules:
+    - SUSPENDED / ON_LEAVE: block login, keep assignments.
+    - RESIGNED / TERMINATED: requires effective date and reason, ends active assignments,
+      deactivates linked user account.
+    - Transitions to ACTIVE: restores login access.
     """
     if not reason or not reason.strip():
         raise ValidationError({'reason': "A reason must be provided for status changes."})
@@ -409,29 +438,45 @@ def update_staff_status(staff, new_status, reason, actor, separation_reason=None
 
     allowed = ALLOWED_STATUS_TRANSITIONS.get(old_status, [])
     if new_status not in allowed:
-        if old_status == StaffStatus.LEFT:
-            raise ValidationError("Staff who have LEFT can only be reactivated through the Admin Rehire procedure.")
+        if old_status in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
+            raise ValidationError("Departed staff can only be reactivated through the Admin Rehire / Reinstatement procedure.")
         raise ValidationError(f"Invalid status transition from {old_status} to {new_status}.")
 
-    if new_status == StaffStatus.LEFT:
-        if not separation_reason or separation_reason not in SeparationReason.values:
-            raise ValidationError({'separation_reason': "A valid separation reason is required when marking staff as LEFT."})
-        staff.separation_reason = separation_reason
-        staff.end_date = date.today()
+    eff_date = effective_date or date.today()
 
-        # In the SAME transaction: end every active ClassTeacherAssignment and SubjectTeacherAssignment
-        today = date.today()
-        staff.class_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=today)
-        staff.subject_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=today)
+    # Rule: Resigned / Terminated
+    if new_status in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
+        if not separation_reason:
+            raise ValidationError({'separation_reason': "A separation reason is required."})
+        sep_reason = separation_reason
+        staff.separation_reason = sep_reason
+        staff.end_date = eff_date
+
+        # In the SAME transaction: end every active ClassTeacherAssignment, SubjectTeacherAssignment, and StaffShiftAssignment
+        staff.class_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=eff_date)
+        staff.subject_teacher_assignments.filter(is_active=True).update(is_active=False, end_date=eff_date)
+        staff.shift_assignments.filter(is_active=True).update(is_active=False, end_date=eff_date)
 
         # Deactivate linked user login if present
         if staff.user:
             deactivate_user(
                 user=staff.user,
                 actor=actor,
-                reason=f"Staff separated ({separation_reason}): {reason}",
+                reason=f"Staff separated ({sep_reason}): {reason}",
                 request=request
             )
+
+    # Rule: Suspended / On Leave -> block login, KEEP assignments
+    elif new_status in (StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED):
+        if staff.user:
+            staff.user.is_active = False
+            staff.user.save(update_fields=['is_active'])
+
+    # Rule: Transitioning back to ACTIVE -> restore login access
+    elif new_status == StaffStatus.ACTIVE:
+        if staff.user:
+            staff.user.is_active = True
+            staff.user.save(update_fields=['is_active'])
 
     affected_entries_count = 0
     if new_status in (StaffStatus.ON_LEAVE, StaffStatus.SUSPENDED):
@@ -453,7 +498,7 @@ def update_staff_status(staff, new_status, reason, actor, separation_reason=None
         actor=actor
     )
 
-    # AuditEvent
+    # Stage 6 AuditEvent
     record_audit_event(
         request=request,
         event_type='STAFF_STATUS_CHANGED',
@@ -464,7 +509,8 @@ def update_staff_status(staff, new_status, reason, actor, separation_reason=None
             'old_status': old_status,
             'new_status': new_status,
             'reason': reason,
-            'separation_reason': separation_reason,
+            'separation_reason': staff.separation_reason,
+            'effective_date': str(eff_date),
             'staff_number': staff.staff_number,
             'affected_entries_count': affected_entries_count,
         }
@@ -588,37 +634,45 @@ def change_staff_roles(staff, roles, actor, request=None):
 
 
 @transaction.atomic
-def rehire_staff(staff, hire_date, reason, actor, request=None):
+def reinstate_staff(staff, hire_date, reason, actor, request=None):
     """
-    Admin-only service to rehire a staff member who previously LEFT.
+    Service to reinstate a staff member who previously RESIGNED or was TERMINATED.
+    Restores ACTIVE status and restores linked user account access.
+    Assignments must be re-created manually.
     """
     if not user_has_any_role(actor, [RoleCode.ADMIN]):
-        raise PermissionDenied("Only Administrator can rehire staff members.")
+        raise PermissionDenied("Only Administrator can reinstate staff members.")
 
-    if staff.status != StaffStatus.LEFT:
-        raise ValidationError("Only staff members with status LEFT can be rehired.")
+    if staff.status not in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
+        raise ValidationError("Only departed staff members (Resigned / Terminated) can be reinstated.")
 
     if not reason or not reason.strip():
-        raise ValidationError({'reason': "A reason must be provided for rehiring staff."})
+        raise ValidationError({'reason': "A reason must be provided for reinstating staff."})
 
     old_status = staff.status
     staff.status = StaffStatus.ACTIVE
-    staff.hire_date = hire_date or date.today()
+    if hire_date:
+        staff.hire_date = hire_date
     staff.end_date = None
     staff.separation_reason = None
     staff.save()
+
+    # Restore linked login access if present
+    if staff.user:
+        staff.user.is_active = True
+        staff.user.save(update_fields=['is_active'])
 
     StaffStatusChange.objects.create(
         staff=staff,
         old_status=old_status,
         new_status=StaffStatus.ACTIVE,
-        reason=f"Rehire: {reason}",
+        reason=f"Reinstatement: {reason}",
         actor=actor
     )
 
     record_audit_event(
         request=request,
-        event_type='STAFF_REHIRED',
+        event_type='STAFF_REINSTATED',
         actor=actor,
         object_type='StaffMember',
         object_id=staff.id,
@@ -631,46 +685,24 @@ def rehire_staff(staff, hire_date, reason, actor, request=None):
     return staff
 
 
-@transaction.atomic
+def rehire_staff(staff, hire_date, reason, actor, request=None):
+    """Alias for reinstate_staff."""
+    return reinstate_staff(staff=staff, hire_date=hire_date, reason=reason, actor=actor, request=request)
+
+
 def archive_staff_member(staff, actor, reason, request=None):
-    """
-    Admin-only soft delete for staff created by mistake who have NEVER had any assignments or login.
-    """
-    if not user_has_any_role(actor, [RoleCode.ADMIN]):
-        raise PermissionDenied("Only Administrator can archive staff members.")
-
-    if staff.user_id is not None:
-        raise ValidationError("Cannot archive a staff member who has a login account.")
-
+    """Archiving staff member (restricted to Admin, prohibited if user or assignments exist)."""
+    if not (actor.is_superuser or user_has_any_role(actor, [RoleCode.ADMIN])):
+        raise PermissionDenied("Only Administrators can archive staff members.")
+    if staff.user:
+        raise ValidationError("Staff member has a login account and cannot be archived.")
     if staff.class_teacher_assignments.exists() or staff.subject_teacher_assignments.exists():
-        raise ValidationError("Cannot archive a staff member who has assignment records.")
+        raise ValidationError("Staff member has teaching assignments and cannot be archived.")
 
-    for blocker in _STAFF_CHANGE_BLOCKERS:
-        res = blocker('archive', staff=staff)
-        if isinstance(res, tuple) and len(res) == 2:
-            is_blocked, message = res
-            if is_blocked:
-                raise ValidationError(message)
-        elif isinstance(res, dict) and res.get('is_blocked'):
-            raise ValidationError(res.get('message', 'Cannot archive staff member.'))
-
-    if not reason or not reason.strip():
-        raise ValidationError({'reason': "A reason must be provided to archive a staff member."})
-
-    staff.is_archived = True
-    staff.save(update_fields=['is_archived'])
-
-    record_audit_event(
-        request=request,
-        event_type='STAFF_ARCHIVED',
-        actor=actor,
-        object_type='StaffMember',
-        object_id=staff.id,
-        metadata={
-            'staff_number': staff.staff_number,
-            'reason': reason
-        }
-    )
+    staff.status = StaffStatus.TERMINATED
+    staff.separation_reason = SeparationReason.TERMINATED
+    staff.end_date = date.today()
+    staff.save()
     return staff
 
 
@@ -706,19 +738,25 @@ def assign_class_teacher(section, staff, actor, start_date=None, request=None):
     """
     Assigns an active teaching staff member as class teacher of a section with row-level locking.
     Replaces existing active class teacher atomically in the same transaction.
-    Enforces that staff shifts include section shift, section and year are active,
-    and a teacher can be class teacher of at most ONE active section per shift.
+    Enforces:
+    - Exactly one active class teacher per teacher per shift per academic year (DB + service).
+    - Exactly one active class teacher per section (DB + service).
+    - Teacher is assigned to section's shift.
+    - Position category is TEACHING.
     """
     locked_sec = Section.objects.select_for_update().select_related('academic_year', 'shift').get(id=section.id)
-    locked_staff = StaffMember.objects.select_for_update().select_related('position').get(id=staff.id)
+    locked_staff = StaffMember.objects.select_for_update().select_related('position', 'position__category').get(id=staff.id)
 
-    if locked_staff.status != StaffStatus.ACTIVE or locked_staff.is_archived:
+    if locked_staff.status != StaffStatus.ACTIVE:
         raise ValidationError(f"Staff member {locked_staff.full_name} is not ACTIVE.")
 
-    if locked_staff.position.category != PositionCategory.TEACHING:
+    if not locked_staff.position or locked_staff.position.category.code != 'TEACHING':
         raise ValidationError(f"Staff member {locked_staff.full_name} is not in a TEACHING position.")
 
-    if not locked_staff.shifts.filter(id=locked_sec.shift_id).exists():
+    # Check shift assignment
+    staff_shift_ids = set(locked_staff.shifts.values_list('id', flat=True))
+    staff_shift_ids.update(locked_staff.shift_assignments.filter(is_active=True).values_list('shift_id', flat=True))
+    if locked_sec.shift_id not in staff_shift_ids:
         raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
 
     if not locked_sec.is_active:
@@ -727,17 +765,18 @@ def assign_class_teacher(section, staff, actor, start_date=None, request=None):
     if not locked_sec.academic_year.is_active:
         raise ValidationError(f"Academic year {locked_sec.academic_year.name} is archived.")
 
-    # A teacher may be class teacher of at most ONE active section per shift
-    existing_other_sec = ClassTeacherAssignment.objects.filter(
+    # Rule: One active class-teacher assignment per teacher per shift per academic year
+    existing_cta = ClassTeacherAssignment.objects.filter(
         staff=locked_staff,
-        section__shift=locked_sec.shift,
+        academic_year=locked_sec.academic_year,
+        shift=locked_sec.shift,
         is_active=True
     ).exclude(section=locked_sec).first()
 
-    if existing_other_sec:
+    if existing_cta:
         raise ValidationError(
-            f"Teacher {locked_staff.full_name} is already active class teacher of {existing_other_sec.section.name} "
-            f"in the {locked_sec.shift.name} shift."
+            f"Teacher {locked_staff.full_name} is already active class teacher of {existing_cta.section.name} "
+            f"in the {locked_sec.shift.name} shift for academic year {locked_sec.academic_year.name}."
         )
 
     # Replacement logic: If section already has an active class teacher, end old assignment
@@ -754,6 +793,8 @@ def assign_class_teacher(section, staff, actor, start_date=None, request=None):
     new_cta = ClassTeacherAssignment.objects.create(
         section=locked_sec,
         staff=locked_staff,
+        academic_year=locked_sec.academic_year,
+        shift=locked_sec.shift,
         start_date=start,
         is_active=True,
         created_by=actor
@@ -769,6 +810,7 @@ def assign_class_teacher(section, staff, actor, start_date=None, request=None):
             'section_id': str(locked_sec.id),
             'section_name': str(locked_sec),
             'shift_name': locked_sec.shift.name,
+            'academic_year': locked_sec.academic_year.name,
             'staff_id': str(locked_staff.id),
             'staff_name': locked_staff.full_name,
             'old_staff_name': old_cta.staff.full_name if old_cta else None
@@ -781,20 +823,29 @@ def assign_class_teacher(section, staff, actor, start_date=None, request=None):
 def assign_subject_teacher(section, subject, staff, actor, start_date=None, request=None):
     """
     Assigns an active teaching staff member to teach a subject in a section.
-    Enforces staff shifts include section shift, section & year are active,
-    and subject is taught in that section's grade level.
-    Replaces existing active subject teacher atomically.
+    Enforces:
+    (a) Teacher is qualified for the subject (specialisations).
+    (b) Teacher is assigned to the section's shift.
+    (c) No duplicate active (section, subject) assignment exists (replaces atomically).
+    NOTE: Does NOT block teaching multiple sections in the same shift.
     """
     locked_sec = Section.objects.select_for_update().select_related('grade_level', 'academic_year', 'shift').get(id=section.id)
-    locked_staff = StaffMember.objects.select_for_update().select_related('position').get(id=staff.id)
+    locked_staff = StaffMember.objects.select_for_update().select_related('position', 'position__category').get(id=staff.id)
 
-    if locked_staff.status != StaffStatus.ACTIVE or locked_staff.is_archived:
+    if locked_staff.status != StaffStatus.ACTIVE:
         raise ValidationError(f"Staff member {locked_staff.full_name} is not ACTIVE.")
 
-    if locked_staff.position.category != PositionCategory.TEACHING:
+    if not locked_staff.position or locked_staff.position.category.code != 'TEACHING':
         raise ValidationError(f"Staff member {locked_staff.full_name} is not in a TEACHING position.")
 
-    if not locked_staff.shifts.filter(id=locked_sec.shift_id).exists():
+    # (a) Teacher is qualified for the subject
+    if not locked_staff.specialisations.filter(id=subject.id).exists():
+        raise ValidationError(f"Teacher {locked_staff.full_name} is not qualified/specialised in {subject.name}.")
+
+    # (b) Teacher is assigned to section's shift
+    staff_shift_ids = set(locked_staff.shifts.values_list('id', flat=True))
+    staff_shift_ids.update(locked_staff.shift_assignments.filter(is_active=True).values_list('shift_id', flat=True))
+    if locked_sec.shift_id not in staff_shift_ids:
         raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
 
     if not locked_sec.is_active:
@@ -857,6 +908,7 @@ def assign_subject_teacher(section, subject, staff, actor, start_date=None, requ
         }
     )
     return new_sta
+
 
 
 @transaction.atomic
@@ -996,7 +1048,7 @@ def preview_and_copy_assignments(source_year_id, target_year_id, actor, confirm=
 
         # Validate staff
         staff = cta.staff
-        if staff.status != StaffStatus.ACTIVE or staff.is_archived:
+        if staff.status != StaffStatus.ACTIVE:
             unmapped_reasons.append(f"Teacher {staff.full_name} is no longer ACTIVE.")
             continue
 
@@ -1039,7 +1091,7 @@ def preview_and_copy_assignments(source_year_id, target_year_id, actor, confirm=
             continue
 
         staff = sta.staff
-        if staff.status != StaffStatus.ACTIVE or staff.is_archived:
+        if staff.status != StaffStatus.ACTIVE:
             unmapped_reasons.append(f"Subject teacher {staff.full_name} is no longer ACTIVE.")
             continue
 
@@ -1078,6 +1130,8 @@ def preview_and_copy_assignments(source_year_id, target_year_id, actor, confirm=
         ClassTeacherAssignment.objects.create(
             section=sec,
             staff=stf,
+            academic_year=sec.academic_year,
+            shift=sec.shift,
             start_date=target_year.start_date,
             is_active=True,
             created_by=actor
@@ -1117,4 +1171,256 @@ def preview_and_copy_assignments(source_year_id, target_year_id, actor, confirm=
         'subject_teacher_count': created_stas,
         'unmapped_reasons': unmapped_reasons
     }
+
+
+@transaction.atomic
+def assign_staff_shift(staff, shift, actor, start_date=None, request=None):
+    """Assigns an active shift to a staff member (Morning, Afternoon, Both)."""
+    start = start_date or date.today()
+    assignment, created = StaffShiftAssignment.objects.get_or_create(
+        staff=staff,
+        shift=shift,
+        defaults={'is_active': True, 'start_date': start}
+    )
+    if not created and not assignment.is_active:
+        assignment.is_active = True
+        assignment.start_date = start
+        assignment.end_date = None
+        assignment.save(update_fields=['is_active', 'start_date', 'end_date'])
+
+    staff.shifts.add(shift)
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_SHIFT_ASSIGNED',
+        actor=actor,
+        object_type='StaffShiftAssignment',
+        object_id=assignment.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'shift_name': shift.name,
+        }
+    )
+    return assignment
+
+
+@transaction.atomic
+def remove_staff_shift(staff, shift, actor, request=None):
+    """Ends an active shift assignment for a staff member."""
+    # Check blockers
+    for blocker in _STAFF_CHANGE_BLOCKERS:
+        is_blocked, reason = blocker('remove_shift', staff=staff, removed_shifts=[shift])
+        if is_blocked:
+            raise ValidationError(reason)
+
+    today = date.today()
+    StaffShiftAssignment.objects.filter(staff=staff, shift=shift, is_active=True).update(
+        is_active=False,
+        end_date=today
+    )
+    staff.shifts.remove(shift)
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_SHIFT_REMOVED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'shift_name': shift.name,
+        }
+    )
+
+
+@transaction.atomic
+def link_staff_user_account(staff, target_user, actor, request=None):
+    """
+    Links a staff member profile to an existing User account.
+    Requires staff.link_account permission.
+    Rejects linking to superusers or admin role accounts.
+    """
+    from apps.accounts.permissions import PermissionCode
+    if not actor.is_superuser and not user_has_permission(actor, PermissionCode.STAFF_LINK_ACCOUNT):
+        raise PermissionDenied("You do not have permission to link staff user accounts.")
+
+    if target_user.is_superuser:
+        raise ValidationError("Cannot link a staff profile to a superuser account.")
+
+    if hasattr(target_user, 'roles') and target_user.roles.filter(code=RoleCode.ADMIN).exists():
+        raise ValidationError("Cannot link a staff profile to an administrator account.")
+
+    if hasattr(target_user, 'is_staff') and target_user.is_staff and target_user.is_superuser:
+        raise ValidationError("Cannot link a staff profile to an administrator account.")
+
+    if StaffMember.objects.filter(user=target_user).exclude(id=staff.id).exists():
+        raise ValidationError("This user account is already linked to another staff member.")
+
+    staff.user = target_user
+    staff.save(update_fields=['user'])
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_USER_LINKED',
+        actor=actor,
+        object_type='StaffMember',
+        object_id=staff.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'user_id': str(target_user.id),
+            'username': getattr(target_user, 'phone_number', str(target_user)),
+        }
+    )
+    return staff
+
+
+@transaction.atomic
+def upload_staff_document(staff, uploaded_file, document_type, actor, request=None):
+    """
+    Uploads a private staff document with file size, extension, and storage validation.
+    """
+    import os
+    from apps.core.storage import PrivateFileSystemStorage
+
+    valid_types = [t[0] for t in StaffDocument.DOCUMENT_TYPES]
+    if document_type not in valid_types:
+        raise ValidationError({'document_type': f"Invalid document type '{document_type}'."})
+
+    max_size = 10 * 1024 * 1024  # 10 MB
+    if uploaded_file.size > max_size:
+        raise ValidationError("File size exceeds 10MB limit.")
+
+    allowed_exts = {'.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx'}
+    ext = os.path.splitext(uploaded_file.name)[1].lower()
+    if ext not in allowed_exts:
+        raise ValidationError(f"File extension '{ext}' is not permitted.")
+
+    storage = PrivateFileSystemStorage()
+    sub_path = f"staff_documents/{staff.id}/{secrets.token_hex(6)}_{uploaded_file.name}"
+    saved_path = storage.save(sub_path, uploaded_file)
+
+    doc = StaffDocument.objects.create(
+        staff=staff,
+        document_type=document_type,
+        file_path=saved_path,
+        file_name=os.path.basename(saved_path),
+        original_filename=uploaded_file.name,
+        file_size=uploaded_file.size,
+        mime_type=getattr(uploaded_file, 'content_type', 'application/octet-stream') or 'application/octet-stream',
+        uploaded_by=actor
+    )
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_DOCUMENT_UPLOADED',
+        actor=actor,
+        object_type='StaffDocument',
+        object_id=doc.id,
+        metadata={
+            'staff_number': staff.staff_number,
+            'document_type': document_type,
+            'original_filename': uploaded_file.name,
+            'file_size': uploaded_file.size,
+        }
+    )
+    return doc
+
+
+@transaction.atomic
+def archive_staff_document(document, actor, request=None):
+    """Soft-archives a staff document."""
+    from django.utils import timezone
+    document.is_archived = True
+    document.archived_at = timezone.now()
+    document.archived_by = actor
+    document.save(update_fields=['is_archived', 'archived_at', 'archived_by'])
+
+    record_audit_event(
+        request=request,
+        event_type='STAFF_DOCUMENT_ARCHIVED',
+        actor=actor,
+        object_type='StaffDocument',
+        object_id=document.id,
+        metadata={
+            'staff_number': document.staff.staff_number,
+            'document_type': document.document_type,
+            'original_filename': document.original_filename,
+        }
+    )
+    return document
+
+
+def mask_sensitive_audit_data(metadata):
+    """
+    Masks national ID, emergency contact fields and internal notes in audit metadata.
+    """
+    if not isinstance(metadata, dict):
+        return metadata
+
+    masked = metadata.copy()
+    sensitive_keys = {
+        'national_id_number', 'emergency_contact_name',
+        'emergency_contact_phone', 'emergency_contact_relationship',
+        'internal_notes'
+    }
+
+    # Mask in direct keys
+    for k in sensitive_keys:
+        if k in masked and masked[k]:
+            val = str(masked[k])
+            if k == 'national_id_number':
+                masked[k] = ('*' * max(0, len(val) - 3)) + val[-3:] if len(val) > 3 else '***'
+            elif 'phone' in k:
+                masked[k] = val[:3] + '***' + val[-2:] if len(val) > 5 else '***'
+            else:
+                masked[k] = '***CONFIDENTIAL***'
+
+    # Mask inside changes dict if present
+    if 'changes' in masked and isinstance(masked['changes'], dict):
+        masked_changes = {}
+        for field, change in masked['changes'].items():
+            if field in sensitive_keys:
+                masked_changes[field] = {
+                    'old': '***CONFIDENTIAL***',
+                    'new': '***CONFIDENTIAL***',
+                }
+            else:
+                masked_changes[field] = change
+        masked['changes'] = masked_changes
+
+    return masked
+
+
+def get_staff_audit_trail(staff, user):
+    """
+    Queries existing Stage 6 central AuditEvent entries for a staff member,
+    masking sensitive fields if the requesting user lacks staff.view_sensitive permission.
+    """
+    from apps.core.models import AuditEvent
+    from apps.accounts.permissions import PermissionCode
+    has_sensitive = user.is_superuser or user_has_permission(user, PermissionCode.STAFF_VIEW_SENSITIVE)
+
+    events = AuditEvent.objects.filter(
+        object_type__in=['StaffMember', 'ClassTeacherAssignment', 'SubjectTeacherAssignment', 'StaffDocument', 'StaffShiftAssignment'],
+    ).filter(
+        models.Q(object_id=staff.id) |
+        models.Q(metadata__staff_number=staff.staff_number) |
+        models.Q(metadata__staff_id=str(staff.id))
+    ).select_related('actor').order_by('-timestamp')[:50]
+
+    trail = []
+    for evt in events:
+        meta = evt.metadata or {}
+        if not has_sensitive:
+            meta = mask_sensitive_audit_data(meta)
+        trail.append({
+            'event': evt,
+            'timestamp': evt.timestamp,
+            'event_type': evt.event_type,
+            'actor': evt.actor,
+            'metadata': meta,
+            'details': meta,
+        })
+    return trail
+
 

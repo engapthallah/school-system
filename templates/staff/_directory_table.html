@@ -39,7 +39,7 @@
           </td>
           <td class="py-3 px-4">
             <span class="font-medium text-slate-800 dark:text-slate-200">{{ staff.position.title }}</span>
-            <span class="block text-xs text-slate-400">{{ staff.position.get_category_display }}</span>
+            <span class="block text-xs text-slate-400">{{ staff.position.category.name|default:"—" }}</span>
           </td>
           <td class="py-3 px-4">
             <div class="flex flex-wrap gap-1">
@@ -62,8 +62,12 @@
             <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">On Leave</span>
             {% elif staff.status == 'SUSPENDED' %}
             <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Suspended</span>
+            {% elif staff.status == 'RESIGNED' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Resigned</span>
+            {% elif staff.status == 'TERMINATED' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Terminated</span>
             {% else %}
-            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Left</span>
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">{{ staff.get_status_display }}</span>
             {% endif %}
           </td>
           <td class="py-3 px-4 text-right">

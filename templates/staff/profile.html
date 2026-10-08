@@ -6,8 +6,11 @@
 <div class="max-w-6xl mx-auto space-y-6" x-data="{
   tab: 'overview',
   showStatusModal: false,
+  showReinstateModal: false,
   showPhotoModal: false,
+  showDocumentModal: false,
   showLoginModal: false,
+  showLinkAccountModal: false,
   showRolesModal: false,
   statusChoice: '{{ staff.status }}',
   tempPassword: '{{ temp_password|default:'' }}',
@@ -48,15 +51,17 @@
           {% if staff.status == 'ACTIVE' %}
           <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">Active</span>
           {% elif staff.status == 'ON_LEAVE' %}
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">On Leave (Unavailable)</span>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">On Leave (Login Suspended)</span>
           {% elif staff.status == 'SUSPENDED' %}
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Suspended (Unavailable)</span>
-          {% else %}
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Left ({{ staff.get_separation_reason_display|default:"Separated" }})</span>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Suspended (Login Suspended)</span>
+          {% elif staff.status == 'RESIGNED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300">Resigned</span>
+          {% elif staff.status == 'TERMINATED' %}
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Terminated</span>
           {% endif %}
         </div>
         <p class="text-xs text-slate-500 font-mono mt-0.5">
-          {{ staff.staff_number }} • {{ staff.position.title }} ({{ staff.position.get_category_display }})
+          {{ staff.staff_number }} • {{ staff.position.title }} ({{ staff.position.category.name }})
         </p>
       </div>
     </div>
@@ -64,12 +69,18 @@
     <!-- Actions -->
     <div class="flex items-center space-x-2">
       {% if can_manage %}
-      <button @click="showStatusModal = true" class="btn-secondary text-xs py-2 px-3">
-        Change Status
-      </button>
-      <a href="{% url 'staff:edit' pk=staff.id %}" class="btn-primary text-xs py-2 px-3">
-        Edit Profile
-      </a>
+        {% if staff.status in 'RESIGNED,TERMINATED' %}
+        <button @click="showReinstateModal = true" class="btn-secondary text-xs py-2 px-3 text-emerald-600 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30">
+          Reinstate Staff
+        </button>
+        {% else %}
+        <button @click="showStatusModal = true" class="btn-secondary text-xs py-2 px-3">
+          Change Status
+        </button>
+        {% endif %}
+        <a href="{% url 'staff:edit' pk=staff.id %}" class="btn-primary text-xs py-2 px-3">
+          Edit Profile
+        </a>
       {% endif %}
     </div>
   </div>
@@ -79,9 +90,12 @@
     <button @click="tab = 'overview'" :class="tab === 'overview' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Overview</button>
     <button @click="tab = 'employment'" :class="tab === 'employment' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Employment</button>
     <button @click="tab = 'assignments'" :class="tab === 'assignments' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Assignments</button>
+    <button @click="tab = 'documents'" :class="tab === 'documents' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">
+      Documents ({{ documents|length }})
+    </button>
     <button @click="tab = 'login'" :class="tab === 'login' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Login Account</button>
     {% if is_admin or is_head_teacher %}
-    <button @click="tab = 'history'" :class="tab === 'history' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Change History</button>
+    <button @click="tab = 'history'" :class="tab === 'history' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">Audit History</button>
     {% endif %}
     {% for rtab in registered_tabs %}
     <button @click="tab = '{{ rtab.code }}'" :class="tab === '{{ rtab.code }}' ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 pb-3' : 'text-slate-500 hover:text-slate-800 pb-3'">{{ rtab.label }}</button>
@@ -118,18 +132,20 @@
     </div>
 
     <!-- Emergency Contact & Internal Notes -->
-    {% if show_emergency_contact or show_internal_notes %}
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      {% if show_emergency_contact %}
       <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-3">
-        <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Emergency Contact</h3>
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Emergency Contact</h3>
+          {% if not can_view_sensitive and not is_own %}
+          <span class="text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950 px-1.5 py-0.5 rounded">Masked</span>
+          {% endif %}
+        </div>
         <dl class="divide-y divide-slate-100 dark:divide-slate-700 text-xs">
-          <div class="py-2 flex justify-between"><dt class="text-slate-500">Name</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.emergency_contact_name|default:"—" }}</dd></div>
-          <div class="py-2 flex justify-between"><dt class="text-slate-500">Phone</dt><dd class="font-mono font-medium text-slate-900 dark:text-white">{{ staff.emergency_contact_phone|default:"—" }}</dd></div>
-          <div class="py-2 flex justify-between"><dt class="text-slate-500">Relationship</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.emergency_contact_relationship|default:"—" }}</dd></div>
+          <div class="py-2 flex justify-between"><dt class="text-slate-500">Name</dt><dd class="font-medium text-slate-900 dark:text-white">{{ display_emergency_name|default:"—" }}</dd></div>
+          <div class="py-2 flex justify-between"><dt class="text-slate-500">Phone</dt><dd class="font-mono font-medium text-slate-900 dark:text-white">{{ display_emergency_phone|default:"—" }}</dd></div>
+          <div class="py-2 flex justify-between"><dt class="text-slate-500">Relationship</dt><dd class="font-medium text-slate-900 dark:text-white">{{ display_emergency_rel|default:"—" }}</dd></div>
         </dl>
       </div>
-      {% endif %}
 
       {% if show_internal_notes and staff.internal_notes %}
       <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-3">
@@ -138,26 +154,25 @@
       </div>
       {% endif %}
     </div>
-    {% endif %}
   </div>
 
   <!-- TAB 2: Employment -->
   <div x-show="tab === 'employment'" class="space-y-6">
     <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
-      <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Employment Information</h3>
+      <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Employment Details</h3>
       <dl class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
         <div><dt class="text-slate-500 mb-1">Position</dt><dd class="font-bold text-slate-900 dark:text-white">{{ staff.position.title }}</dd></div>
-        <div><dt class="text-slate-500 mb-1">Category</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.position.get_category_display }}</dd></div>
+        <div><dt class="text-slate-500 mb-1">Category</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.position.category.name }}</dd></div>
         <div><dt class="text-slate-500 mb-1">Employment Type</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.get_employment_type_display }}</dd></div>
         <div><dt class="text-slate-500 mb-1">Hire Date</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.hire_date }}</dd></div>
         <div><dt class="text-slate-500 mb-1">End Date</dt><dd class="font-medium text-slate-900 dark:text-white">{{ staff.end_date|default:"Active employment" }}</dd></div>
         <div>
           <dt class="text-slate-500 mb-1">Working Shifts</dt>
           <dd class="flex flex-wrap gap-1">
-            {% for s in staff.shifts.all %}
-            <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold">{{ s.name }}</span>
+            {% for s in active_shifts %}
+            <span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold">{{ s.name }}</span>
             {% empty %}
-            <span class="text-slate-400">Not shift-bound</span>
+            <span class="text-slate-400">None assigned</span>
             {% endfor %}
           </dd>
         </div>
@@ -182,6 +197,41 @@
         <p class="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{{ staff.qualification }}</p>
       </div>
       {% endif %}
+    </div>
+
+    <!-- Shift History -->
+    <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
+      <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Shift Assignment History</h3>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase text-slate-500 border-b">
+            <tr>
+              <th class="py-2.5 px-3">Shift</th>
+              <th class="py-2.5 px-3">Start Date</th>
+              <th class="py-2.5 px-3">End Date</th>
+              <th class="py-2.5 px-3">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            {% for sa in shift_assignments %}
+            <tr>
+              <td class="py-2.5 px-3 font-semibold">{{ sa.shift.name }}</td>
+              <td class="py-2.5 px-3">{{ sa.start_date }}</td>
+              <td class="py-2.5 px-3">{{ sa.end_date|default:"Ongoing" }}</td>
+              <td class="py-2.5 px-3">
+                {% if sa.is_active %}
+                <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">Active</span>
+                {% else %}
+                <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">Ended</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="py-4 text-center text-slate-400">No shift history recorded.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -264,7 +314,70 @@
     </div>
   </div>
 
-  <!-- TAB 4: Login Account -->
+  <!-- TAB 4: Documents -->
+  <div x-show="tab === 'documents'" class="space-y-6">
+    <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Staff Documentation & Records</h3>
+          <p class="text-xs text-slate-500">Employment contracts, professional certificates, and identity files</p>
+        </div>
+        {% if can_manage %}
+        <button @click="showDocumentModal = true" class="btn-primary text-xs py-1.5 px-3">
+          + Upload Document
+        </button>
+        {% endif %}
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase text-slate-500 border-b">
+            <tr>
+              <th class="py-2.5 px-3">Type</th>
+              <th class="py-2.5 px-3">Filename</th>
+              <th class="py-2.5 px-3">Uploaded Date</th>
+              <th class="py-2.5 px-3">Uploaded By</th>
+              <th class="py-2.5 px-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            {% for doc in documents %}
+            <tr>
+              <td class="py-2.5 px-3">
+                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300">
+                  {{ doc.get_document_type_display }}
+                </span>
+              </td>
+              <td class="py-2.5 px-3 font-medium text-slate-900 dark:text-white">{{ doc.original_filename }}</td>
+              <td class="py-2.5 px-3 text-slate-500">{{ doc.uploaded_at|date:"Y-m-d H:i" }}</td>
+              <td class="py-2.5 px-3 text-slate-500">{{ doc.uploaded_by|default:"System" }}</td>
+              <td class="py-2.5 px-3 text-right space-x-2">
+                {% if can_view_sensitive %}
+                <a href="{% url 'staff:serve_document' staff_pk=staff.id doc_pk=doc.id %}" target="_blank" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-semibold">
+                  Download
+                </a>
+                {% else %}
+                <span class="text-slate-400 text-[10px]" title="Requires view_sensitive permission">&#128274; Restricted</span>
+                {% endif %}
+
+                {% if can_manage %}
+                <form method="post" action="{% url 'staff:archive_document' staff_pk=staff.id doc_pk=doc.id %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit" onclick="return confirm('Archive this document?')" class="text-xs text-rose-500 hover:underline">Archive</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="py-6 text-center text-slate-400">No documents uploaded for this staff member.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: Login Account -->
   <div x-show="tab === 'login'" class="space-y-6">
     <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
       <div class="flex items-center justify-between">
@@ -272,7 +385,7 @@
           <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">User Account & System Access</h3>
           <p class="text-xs text-slate-500">Access credentials and assigned role permissions for this staff member</p>
         </div>
-        {% if is_admin %}
+        {% if is_admin or can_manage %}
           {% if staff.user %}
           <div class="flex space-x-2">
             <button @click="showRolesModal = true" class="btn-secondary text-xs py-1.5 px-3">Change Roles</button>
@@ -284,7 +397,12 @@
             {% endif %}
           </div>
           {% else %}
-          <button @click="showLoginModal = true" class="btn-primary text-xs py-1.5 px-3">+ Create Login</button>
+          <div class="flex space-x-2">
+            {% if can_link_account and unlinked_users %}
+            <button @click="showLinkAccountModal = true" class="btn-secondary text-xs py-1.5 px-3">Link Existing Account</button>
+            {% endif %}
+            <button @click="showLoginModal = true" class="btn-primary text-xs py-1.5 px-3">+ Create Login</button>
+          </div>
           {% endif %}
         {% endif %}
       </div>
@@ -319,47 +437,51 @@
       {% else %}
       <div class="p-6 text-center border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
         <p class="text-xs text-slate-500">This staff member does not currently have a portal login account.</p>
-        {% if is_admin %}
-        <p class="text-[10px] text-slate-400">Support staff (e.g. guards, cleaners) do not require accounts unless explicitly granted.</p>
-        {% endif %}
+        <p class="text-[10px] text-slate-400">Support personnel (guards, cleaners) do not require accounts unless explicitly granted.</p>
       </div>
       {% endif %}
     </div>
   </div>
 
-  <!-- TAB 5: Change History (Admin & Head Teacher only) -->
+  <!-- TAB 6: Audit History (Stage 6 unified trail with masking) -->
   {% if is_admin or is_head_teacher %}
   <div x-show="tab === 'history'" class="space-y-6">
     <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 space-y-4">
-      <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Historical Audit & Change Log</h3>
+      <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Governance Audit Trail (Stage 6 Unified)</h3>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase text-slate-500 border-b">
             <tr>
               <th class="py-2.5 px-3">Date & Time</th>
-              <th class="py-2.5 px-3">Action</th>
-              <th class="py-2.5 px-3">Modified By</th>
-              <th class="py-2.5 px-3">Position</th>
-              <th class="py-2.5 px-3">Status</th>
-              <th class="py-2.5 px-3">National ID</th>
+              <th class="py-2.5 px-3">Event Type</th>
+              <th class="py-2.5 px-3">Actor</th>
+              <th class="py-2.5 px-3">Audit Details</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
-            {% for item in change_history %}
+            {% for item in audit_trail %}
             <tr>
-              <td class="py-2.5 px-3 font-mono text-slate-500">{{ item.record.history_date|date:"Y-m-d H:i" }}</td>
-              <td class="py-2.5 px-3">
-                {% if item.record.history_type == '+' %}<span class="text-emerald-600 font-bold">Created</span>
-                {% elif item.record.history_type == '~' %}<span class="text-blue-600 font-bold">Updated</span>
-                {% else %}<span class="text-rose-600 font-bold">Deleted</span>{% endif %}
+              <td class="py-2.5 px-3 font-mono text-slate-500">{{ item.timestamp|date:"Y-m-d H:i" }}</td>
+              <td class="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
+                <span class="px-2 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-mono">
+                  {{ item.event_type }}
+                </span>
               </td>
-              <td class="py-2.5 px-3">{{ item.record.history_user|default:"System" }}</td>
-              <td class="py-2.5 px-3">{{ item.record.position.title }}</td>
-              <td class="py-2.5 px-3 font-medium">{{ item.record.get_status_display }}</td>
-              <td class="py-2.5 px-3 font-mono text-slate-500">{{ item.masked_national_id|default:"—" }}</td>
+              <td class="py-2.5 px-3 text-slate-700 dark:text-slate-300">{{ item.actor|default:"System" }}</td>
+              <td class="py-2.5 px-3 text-slate-600 dark:text-slate-400 font-mono text-[11px]">
+                {% if item.details %}
+                  <div class="space-y-0.5">
+                    {% for k, v in item.details.items %}
+                    <div><span class="text-slate-400">{{ k }}:</span> {{ v }}</div>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span class="text-slate-400">—</span>
+                {% endif %}
+              </td>
             </tr>
             {% empty %}
-            <tr><td colspan="6" class="py-4 text-center text-slate-400">No historical records found.</td></tr>
+            <tr><td colspan="4" class="py-6 text-center text-slate-400">No audit log entries recorded for this staff member.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -379,7 +501,7 @@
 
   <!-- MODALS -->
 
-  <!-- 1. Temporary Password Modal (Shown ONCE upon creation) -->
+  <!-- 1. Temporary Password Modal -->
   <div x-show="showTempModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
     <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
       <div class="flex items-center space-x-3 text-emerald-600">
@@ -387,7 +509,7 @@
         <h3 class="text-lg font-bold text-slate-900 dark:text-white">Login Account Created</h3>
       </div>
       <p class="text-xs text-slate-500">
-        Please copy and hand over this temporary password to <strong>{{ staff.full_name }}</strong> securely. It is <strong>shown once</strong> and will not be displayed again.
+        Please hand over this temporary password to <strong>{{ staff.full_name }}</strong> securely. It is <strong>shown once</strong> and will not be displayed again.
       </p>
       <div class="p-3 bg-slate-100 dark:bg-slate-900 rounded-lg text-center border font-mono text-lg font-bold tracking-wider text-indigo-600 dark:text-indigo-400 select-all">
         {{ temp_password }}
@@ -408,18 +530,24 @@
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">New Status</label>
           <select name="new_status" x-model="statusChoice" class="input-field">
             <option value="ACTIVE">Active</option>
-            <option value="ON_LEAVE">On Leave</option>
-            <option value="SUSPENDED">Suspended</option>
-            <option value="LEFT">Left</option>
+            <option value="ON_LEAVE">On Leave (Blocks Login, Retains Assignments)</option>
+            <option value="SUSPENDED">Suspended (Blocks Login, Retains Assignments)</option>
+            <option value="RESIGNED">Resigned (Ends Assignments, Deactivates Login)</option>
+            <option value="TERMINATED">Terminated (Ends Assignments, Deactivates Login)</option>
           </select>
         </div>
 
-        <div x-show="statusChoice === 'LEFT'" class="space-y-4 border-l-2 border-rose-500 pl-3 py-1">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Effective Date *</label>
+          <input type="date" name="effective_date" value="{% now 'Y-m-d' %}" required class="input-field">
+        </div>
+
+        <div x-show="statusChoice === 'RESIGNED' || statusChoice === 'TERMINATED'" class="space-y-3 border-l-2 border-rose-500 pl-3 py-1">
           <p class="text-xs text-rose-600 font-semibold">
-            Warning: Moving to LEFT will end all active class & subject assignments, set the separation date, and deactivate any linked login account.
+            Warning: Moving to Resigned/Terminated will immediately end all active class and subject assignments, and deactivate any linked portal login.
           </p>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Separation Reason *</label>
+            <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Separation Reason</label>
             <select name="separation_reason" class="input-field">
               <option value="RESIGNED">Resigned</option>
               <option value="TERMINATED">Terminated</option>
@@ -430,8 +558,8 @@
         </div>
 
         <div>
-          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Reason *</label>
-          <textarea name="reason" rows="2" required class="input-field" placeholder="Administrative reason for transition..."></textarea>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Reason / Notes *</label>
+          <textarea name="reason" rows="2" required class="input-field" placeholder="Administrative reason for status change..."></textarea>
         </div>
 
         <div class="flex justify-end space-x-2 pt-2">
@@ -442,7 +570,87 @@
     </div>
   </div>
 
-  <!-- 3. Photo Upload Modal -->
+  <!-- 3. Reinstate Modal -->
+  <div x-show="showReinstateModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white">Reinstate Staff Member</h3>
+      <p class="text-xs text-slate-500">
+        Reinstating will set status to <strong>ACTIVE</strong> and reactivate portal login access. Teaching assignments must be manually reassigned.
+      </p>
+      <form method="post" action="{% url 'staff:reinstate' pk=staff.id %}" class="space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Effective Date *</label>
+          <input type="date" name="effective_date" value="{% now 'Y-m-d' %}" required class="input-field">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Reinstatement Reason *</label>
+          <textarea name="reason" rows="2" required class="input-field" placeholder="Details of reinstatement..."></textarea>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="showReinstateModal = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Confirm Reinstatement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 4. Upload Document Modal -->
+  <div x-show="showDocumentModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white">Upload Staff Document</h3>
+      <form method="post" action="{% url 'staff:upload_document' pk=staff.id %}" enctype="multipart/form-data" class="space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Document Type *</label>
+          <select name="document_type" required class="input-field">
+            {% for dtype_code, dtype_name in document_types %}
+            <option value="{{ dtype_code }}">{{ dtype_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">File (PDF, PNG, JPG) *</label>
+          <input type="file" name="file" required class="input-field text-xs">
+          <p class="text-[10px] text-slate-400 mt-1">Maximum file size: 10MB.</p>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="showDocumentModal = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Upload File</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 5. Link Existing Account Modal -->
+  {% if can_link_account and unlinked_users %}
+  <div x-show="showLinkAccountModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white">Link Existing User Account</h3>
+      <p class="text-xs text-slate-500">
+        Connect an existing portal account to {{ staff.full_name }}. Superuser and admin accounts cannot be linked to staff profiles.
+      </p>
+      <form method="post" action="{% url 'staff:link_account' pk=staff.id %}" class="space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Select User Account *</label>
+          <select name="user_id" required class="input-field">
+            <option value="">Choose an account...</option>
+            {% for u in unlinked_users %}
+            <option value="{{ u.id }}">{{ u.phone_number }} - {{ u.first_name }} {{ u.last_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" @click="showLinkAccountModal = false" class="btn-secondary text-xs py-2 px-3">Cancel</button>
+          <button type="submit" class="btn-primary text-xs py-2 px-4">Link Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- 6. Photo Upload Modal -->
   <div x-show="showPhotoModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
     <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
       <h3 class="text-lg font-bold text-slate-900 dark:text-white">Upload Staff Photo</h3>
@@ -461,7 +669,7 @@
     </div>
   </div>
 
-  <!-- 4. Create Login Modal -->
+  <!-- 7. Create Login Modal -->
   <div x-show="showLoginModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
     <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">
       <h3 class="text-lg font-bold text-slate-900 dark:text-white">Create Portal Login</h3>
@@ -489,7 +697,7 @@
     </div>
   </div>
 
-  <!-- 5. Change Roles Modal -->
+  <!-- 8. Change Roles Modal -->
   {% if staff.user %}
   <div x-show="showRolesModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4" style="display: none;">
     <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700">

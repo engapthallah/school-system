@@ -11,13 +11,27 @@ urlpatterns = [
     path('<uuid:pk>/', views.StaffProfileView.as_view(), name='profile'),
     path('<uuid:pk>/edit/', views.StaffUpdateView.as_view(), name='edit'),
     path('<uuid:pk>/status/', views.StaffStatusUpdateView.as_view(), name='update_status'),
+    path('<uuid:pk>/reinstate/', views.StaffReinstateView.as_view(), name='reinstate'),
     path('<uuid:pk>/photo/', views.ServeStaffPhotoView.as_view(), name='serve_photo'),
     path('<uuid:pk>/photo/upload/', views.UploadStaffPhotoView.as_view(), name='upload_photo'),
 
-    # Staff Login Account Management (Admin only)
+    # Staff Documents
+    path('<uuid:pk>/documents/upload/', views.UploadStaffDocumentView.as_view(), name='upload_document'),
+    path('<uuid:staff_pk>/documents/<uuid:doc_pk>/archive/', views.ArchiveStaffDocumentView.as_view(), name='archive_document'),
+    path('<uuid:staff_pk>/documents/<uuid:doc_pk>/download/', views.ServeStaffDocumentView.as_view(), name='serve_document'),
+
+    # Staff Login Account Management
     path('<uuid:pk>/login/create/', views.StaffCreateLoginView.as_view(), name='create_login'),
+    path('<uuid:pk>/link-account/', views.LinkStaffUserAccountView.as_view(), name='link_account'),
     path('<uuid:pk>/roles/change/', views.StaffChangeRolesView.as_view(), name='change_roles'),
     path('<uuid:pk>/deactivate-user/', views.StaffDeactivateUserView.as_view(), name='deactivate_user'),
+
+    # Reports
+    path('reports/', views.StaffReportsHubView.as_view(), name='reports'),
+    path('reports/distribution/csv/', views.ExportDistributionReportCSVView.as_view(), name='export_distribution_csv'),
+    path('reports/workload/csv/', views.ExportWorkloadReportCSVView.as_view(), name='export_workload_csv'),
+    path('reports/unassigned-sections/csv/', views.ExportUnassignedSectionsReportCSVView.as_view(), name='export_unassigned_sections_csv'),
+    path('reports/unassigned/csv/', views.ExportUnassignedSectionsReportCSVView.as_view(), name='export_unassigned_csv'),
 
     # Assignments
     path('assignments/', views.StaffAssignmentsView.as_view(), name='assignments'),

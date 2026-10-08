@@ -29,6 +29,7 @@ class PermissionCode:
     STAFF_EXPORT = 'staff.export'
     STAFF_VIEW_OWN = 'staff.view_own'
     STAFF_CREATE_LOGIN = 'staff.create_login'
+    STAFF_LINK_ACCOUNT = 'staff.link_account'
     ASSIGNMENTS_VIEW = 'assignments.view'
     ASSIGNMENTS_MANAGE = 'assignments.manage'
     SHIFTS_MANAGE = 'shifts.manage'
@@ -70,7 +71,7 @@ ROLE_PERMISSIONS = {
     RoleCode.HEAD_TEACHER: [
         'view_dashboard', 'manage_academics', 'view_academics', 'view_reports', 'manage_staff', 'view_all_students',
         'view_promotion_history', 'manage_promotion', 'execute_promotion', 'set_current_academic_year',
-        'shifts.manage', 'staff.view', 'staff.manage', 'assignments.view', 'assignments.manage', 'staff.export',
+        'shifts.manage', 'staff.view', 'staff.manage', 'staff.link_account', 'assignments.view', 'assignments.manage', 'staff.export',
         'timetable.view', 'timetable.manage', 'timetable.configure', 'timetable.view_own',
         'attendance.take_on_behalf', 'attendance.view_all', 'attendance.correct', 'attendance.configure',
         'attendance.export', 'attendance.view_notes', 'attendance.view_section', 'attendance.take',

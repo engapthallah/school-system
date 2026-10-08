@@ -1,6 +1,6 @@
 from django.db.models import Q, Prefetch, Count
 from apps.staff.models import (
-    Position, StaffMember, StaffStatus, PositionCategory,
+    Position, StaffMember, StaffStatus, StaffCategory,
     ClassTeacherAssignment, SubjectTeacherAssignment
 )
 from apps.academics.models import Section, GradeLevelSubject
@@ -40,7 +40,7 @@ def get_assigned_section_ids_for_teacher(user, academic_year=None):
     Returns set of section IDs where this teacher is an active class or subject teacher.
     """
     staff = get_staff_member_by_user(user)
-    if not staff or staff.status != StaffStatus.ACTIVE or staff.is_archived:
+    if not staff or staff.status != StaffStatus.ACTIVE:
         return set()
 
     # Class teacher sections
@@ -80,11 +80,10 @@ def get_teacher_workload(academic_year):
     )
 
     teachers = StaffMember.objects.filter(
-        position__category=PositionCategory.TEACHING,
+        position__category__code='TEACHING',
         status=StaffStatus.ACTIVE,
-        is_archived=False
-    ).select_related('position').prefetch_related(
-        'shifts', cta_prefetch, sta_prefetch
+    ).select_related('position', 'position__category').prefetch_related(
+        'shifts', 'shift_assignments__shift', cta_prefetch, sta_prefetch
     ).order_by('last_name', 'first_name')
 
     workload = []
@@ -163,7 +162,7 @@ def get_teacher_classes(user, academic_year=None):
     {'section': section, 'is_class_teacher': bool, 'subjects': [subject, ...], 'student_count': int}
     """
     staff = get_staff_member_by_user(user)
-    if not staff or staff.status != StaffStatus.ACTIVE or staff.is_archived:
+    if not staff or staff.status != StaffStatus.ACTIVE:
         return []
 
     ct_filter = Q(staff=staff, is_active=True)

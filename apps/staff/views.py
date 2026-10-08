@@ -21,19 +21,22 @@ from apps.core.storage import PrivateFileSystemStorage, UnsafeStoragePath, resol
 
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
 from apps.staff.models import (
-    StaffMember, Position, PositionCategory, StaffStatus, StaffEmploymentType,
-    ClassTeacherAssignment, SubjectTeacherAssignment, StaffStatusChange
+    StaffMember, Position, StaffCategory, StaffStatus, StaffEmploymentType,
+    ClassTeacherAssignment, SubjectTeacherAssignment, StaffStatusChange,
+    StaffShiftAssignment, StaffDocument
 )
 from apps.staff.forms import StaffMemberForm, StaffStatusChangeForm
 from apps.staff.services import (
     create_staff_member, update_staff_member, update_staff_status,
-    create_login_for_staff, change_staff_roles, rehire_staff,
+    create_login_for_staff, change_staff_roles, rehire_staff, reinstate_staff,
     archive_staff_member, upload_staff_photo,
     assign_class_teacher, assign_subject_teacher,
     assign_class_teacher_to_all_subjects, end_assignment,
     preview_and_copy_assignments, DuplicateStaffError,
     get_teacher_today_schedule_from_registry,
-    get_registered_staff_profile_tabs
+    get_registered_staff_profile_tabs,
+    link_staff_user_account, upload_staff_document, archive_staff_document,
+    get_staff_audit_trail
 )
 from apps.staff.selectors import (
     get_staff_member_by_id, get_staff_member_by_user,
@@ -94,7 +97,7 @@ class StaffDirectoryView(StaffBasePermissionMixin, TemplateView):
         shift_id = request.GET.get('shift', '').strip()
         ordering = request.GET.get('ordering', 'last_name').strip()
 
-        qs = StaffMember.objects.filter(is_archived=False).select_related('position', 'user').prefetch_related('shifts')
+        qs = StaffMember.objects.all().select_related('position', 'position__category', 'user').prefetch_related('shifts', 'shift_assignments__shift')
 
         if q:
             qs = qs.filter(
@@ -104,13 +107,13 @@ class StaffDirectoryView(StaffBasePermissionMixin, TemplateView):
                 Q(phone_number__icontains=q)
             )
         if category:
-            qs = qs.filter(position__category=category)
+            qs = qs.filter(Q(position__category__code=category) | Q(position__category__id=category))
         if position_id:
             qs = qs.filter(position_id=position_id)
         if status:
             qs = qs.filter(status=status)
         if shift_id:
-            qs = qs.filter(shifts__id=shift_id)
+            qs = qs.filter(Q(shifts__id=shift_id) | Q(shift_assignments__shift_id=shift_id, shift_assignments__is_active=True)).distinct()
 
         valid_orderings = ['last_name', '-last_name', 'first_name', '-first_name', 'hire_date', '-hire_date', 'staff_number']
         if ordering in valid_orderings:
@@ -122,21 +125,24 @@ class StaffDirectoryView(StaffBasePermissionMixin, TemplateView):
         page_number = request.GET.get('page', 1)
         page_obj = paginator.get_page(page_number)
 
-        # Summary counts
-        all_staff = StaffMember.objects.filter(is_archived=False)
-        context['counts'] = {
-            'total': all_staff.count(),
-            'active': all_staff.filter(status=StaffStatus.ACTIVE).count(),
-            'on_leave': all_staff.filter(status=StaffStatus.ON_LEAVE).count(),
-            'suspended': all_staff.filter(status=StaffStatus.SUSPENDED).count(),
-            'left': all_staff.filter(status=StaffStatus.LEFT).count(),
-        }
+        # Single aggregate query for summary counts (zero N+1)
+        from django.db.models import Count
+        counts_agg = StaffMember.objects.aggregate(
+            total=Count('id'),
+            active=Count('id', filter=Q(status=StaffStatus.ACTIVE)),
+            on_leave=Count('id', filter=Q(status=StaffStatus.ON_LEAVE)),
+            suspended=Count('id', filter=Q(status=StaffStatus.SUSPENDED)),
+            resigned=Count('id', filter=Q(status=StaffStatus.RESIGNED)),
+            terminated=Count('id', filter=Q(status=StaffStatus.TERMINATED)),
+        )
+        counts_agg['left'] = counts_agg['resigned'] + counts_agg['terminated']
+        context['counts'] = counts_agg
 
         context['staff_list'] = page_obj
         context['page_obj'] = page_obj
-        context['positions'] = Position.objects.filter(is_active=True).order_by('order', 'title')
-        context['shifts'] = Shift.objects.filter(is_active=True).order_by('order')
-        context['categories'] = PositionCategory.choices
+        context['positions'] = list(Position.objects.filter(is_active=True).order_by('order', 'title'))
+        context['shifts'] = list(Shift.objects.filter(is_active=True).order_by('order'))
+        context['categories'] = [(c.code, c.name) for c in StaffCategory.objects.filter(is_active=True).order_by('order', 'name')]
         context['statuses'] = StaffStatus.choices
         context['search_query'] = q
         context['selected_category'] = category
@@ -201,7 +207,12 @@ class StaffProfileView(View):
         if not request.user.is_authenticated:
             return redirect('accounts:login')
 
-        staff = get_object_or_404(StaffMember.objects.select_related('position', 'user'), id=pk)
+        staff = get_object_or_404(
+            StaffMember.objects.select_related('position', 'position__category', 'user').prefetch_related(
+                'shifts', 'specialisations', 'shift_assignments__shift'
+            ),
+            id=pk
+        )
         user = request.user
         user_roles = get_user_role_codes(user)
 
@@ -230,40 +241,58 @@ class StaffProfileView(View):
         staff = self.staff
         user = request.user
 
-        # Mask national ID for Head Teacher
-        display_national_id = ''
-        if self.is_admin:
+        has_sensitive = user.is_superuser or user_has_permission(user, PermissionCode.STAFF_VIEW_SENSITIVE)
+        can_link_account = user.is_superuser or user_has_permission(user, PermissionCode.STAFF_LINK_ACCOUNT)
+
+        # Sensitive field masking
+        if has_sensitive:
             display_national_id = staff.national_id_number
-        elif self.is_head_teacher and staff.national_id_number:
-            nid = staff.national_id_number
-            display_national_id = ('*' * max(0, len(nid) - 3)) + nid[-3:]
-        elif self.is_own and not self.is_head_teacher:
+            display_emergency_name = staff.emergency_contact_name
+            display_emergency_phone = staff.emergency_contact_phone
+            display_emergency_rel = staff.emergency_contact_relationship
+        else:
             nid = staff.national_id_number
             display_national_id = ('*' * max(0, len(nid) - 3)) + nid[-3:] if nid else ''
+            # Allow own staff to see their own emergency contact
+            if self.is_own:
+                display_emergency_name = staff.emergency_contact_name
+                display_emergency_phone = staff.emergency_contact_phone
+                display_emergency_rel = staff.emergency_contact_relationship
+            else:
+                display_emergency_name = (staff.emergency_contact_name[:2] + '***') if staff.emergency_contact_name else ''
+                display_emergency_phone = (staff.emergency_contact_phone[:3] + '***') if staff.emergency_contact_phone else ''
+                display_emergency_rel = '***' if staff.emergency_contact_relationship else ''
 
-        # Sensitive field permission (internal_notes)
-        show_internal_notes = self.is_admin or self.is_head_teacher
-        show_emergency_contact = self.is_admin or self.is_head_teacher or self.is_own
+        show_internal_notes = (has_sensitive or self.is_head_teacher or self.is_admin) and not (self.is_own and not self.is_admin)
 
-        # Current & Historical Assignments
-        ctas = ClassTeacherAssignment.objects.filter(staff=staff).select_related('section__grade_level', 'section__shift', 'section__academic_year').order_by('-start_date')
-        stas = SubjectTeacherAssignment.objects.filter(staff=staff).select_related('section__grade_level', 'section__shift', 'section__academic_year', 'subject').order_by('-start_date')
+        # Current & Historical Assignments (optimized select_related)
+        ctas = list(ClassTeacherAssignment.objects.filter(staff=staff).select_related(
+            'section__grade_level', 'section__shift', 'section__academic_year'
+        ).order_by('-start_date'))
 
-        # Status History
-        status_changes = StaffStatusChange.objects.filter(staff=staff).select_related('actor').order_by('-timestamp')
+        stas = list(SubjectTeacherAssignment.objects.filter(staff=staff).select_related(
+            'section__grade_level', 'section__shift', 'section__academic_year', 'subject'
+        ).order_by('-start_date'))
 
-        # Audit / Change History (Admin & Head Teacher only)
-        change_history = []
-        if self.is_admin or self.is_head_teacher:
-            history_qs = staff.history.select_related('history_user').order_by('-history_date')[:50]
-            for h in history_qs:
-                nid = h.national_id_number
-                if self.is_head_teacher and nid:
-                    nid = ('*' * max(0, len(nid) - 3)) + nid[-3:]
-                change_history.append({
-                    'record': h,
-                    'masked_national_id': nid
-                })
+        # Documents tab
+        documents = list(staff.documents.filter(is_archived=False).select_related('uploaded_by').order_by('-uploaded_at'))
+
+        # Central AuditEvent History tab (Stage 6 unified trail with masking)
+        audit_trail = get_staff_audit_trail(staff, user)
+
+        # Unlinked user accounts eligible for linking (non-superusers, non-admins)
+        unlinked_users = []
+        if can_link_account and not staff.user:
+            unlinked_users = list(
+                User.objects.filter(
+                    staff_member__isnull=True,
+                    is_active=True
+                ).exclude(
+                    is_superuser=True
+                ).exclude(
+                    roles__code=RoleCode.ADMIN
+                ).order_by('first_name', 'last_name')[:30]
+            )
 
         context = {
             'staff': staff,
@@ -271,13 +300,21 @@ class StaffProfileView(View):
             'is_admin': self.is_admin,
             'is_head_teacher': self.is_head_teacher,
             'can_manage': self.is_admin or self.is_head_teacher,
+            'can_view_sensitive': has_sensitive,
+            'can_link_account': can_link_account,
             'display_national_id': display_national_id,
+            'display_emergency_name': display_emergency_name,
+            'display_emergency_phone': display_emergency_phone,
+            'display_emergency_rel': display_emergency_rel,
             'show_internal_notes': show_internal_notes,
-            'show_emergency_contact': show_emergency_contact,
+            'active_shifts': staff.active_shifts,
+            'shift_assignments': list(staff.shift_assignments.select_related('shift').order_by('-start_date')),
             'class_teacher_assignments': ctas,
             'subject_teacher_assignments': stas,
-            'status_changes': status_changes,
-            'change_history': change_history,
+            'documents': documents,
+            'document_types': StaffDocument.DOCUMENT_TYPES,
+            'audit_trail': audit_trail,
+            'unlinked_users': unlinked_users,
             'roles_choices': [r for r in RoleCode.CHOICES if r[0] != RoleCode.PARENT],
             'temp_password': request.session.pop('temp_staff_password', None),
             'registered_tabs': get_registered_staff_profile_tabs(user, staff),
@@ -291,12 +328,12 @@ class StaffUpdateView(StaffBasePermissionMixin, View):
     template_name = 'staff/edit.html'
 
     def get(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         form = StaffMemberForm(instance=staff, user=request.user)
         return render(request, self.template_name, {'form': form, 'staff': staff})
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         form = StaffMemberForm(request.POST, instance=staff, user=request.user)
 
         if form.is_valid():
@@ -324,14 +361,23 @@ class StaffStatusUpdateView(StaffBasePermissionMixin, View):
     required_permission = PermissionCode.STAFF_MANAGE
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         new_status = request.POST.get('new_status')
         separation_reason = request.POST.get('separation_reason') or None
+        effective_date_str = request.POST.get('effective_date')
         reason = request.POST.get('reason', '').strip()
 
         if not reason:
             messages.error(request, "Reason is required for status transitions.")
             return redirect('staff:profile', pk=staff.id)
+
+        eff_date = None
+        if effective_date_str:
+            try:
+                from datetime import datetime
+                eff_date = datetime.strptime(effective_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                pass
 
         try:
             update_staff_status(
@@ -340,11 +386,44 @@ class StaffStatusUpdateView(StaffBasePermissionMixin, View):
                 reason=reason,
                 actor=request.user,
                 separation_reason=separation_reason,
+                effective_date=eff_date,
                 request=request
             )
             messages.success(request, f"Status updated to {new_status} for {staff.full_name}.")
         except (ValidationError, Exception) as e:
             messages.error(request, f"Status transition failed: {str(e)}")
+
+        return redirect('staff:profile', pk=staff.id)
+
+
+class StaffReinstateView(StaffBasePermissionMixin, View):
+    """Admin-only view to reinstate a departed staff member (Resigned / Terminated)."""
+    required_permission = PermissionCode.STAFF_MANAGE
+
+    def post(self, request, pk):
+        staff = get_object_or_404(StaffMember, id=pk)
+        reason = request.POST.get('reason', '').strip()
+        hire_date_str = request.POST.get('hire_date')
+
+        eff_hire_date = None
+        if hire_date_str:
+            try:
+                from datetime import datetime
+                eff_hire_date = datetime.strptime(hire_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        try:
+            reinstate_staff(
+                staff=staff,
+                hire_date=eff_hire_date,
+                reason=reason,
+                actor=request.user,
+                request=request
+            )
+            messages.success(request, f"{staff.full_name} has been reinstated successfully.")
+        except Exception as e:
+            messages.error(request, f"Reinstatement failed: {str(e)}")
 
         return redirect('staff:profile', pk=staff.id)
 
@@ -401,7 +480,7 @@ class UploadStaffPhotoView(StaffBasePermissionMixin, View):
     required_permission = PermissionCode.STAFF_MANAGE
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         uploaded_file = request.FILES.get('photo')
         if not uploaded_file:
             messages.error(request, "Please choose an image file.")
@@ -421,7 +500,7 @@ class StaffCreateLoginView(StaffBasePermissionMixin, View):
     required_permission = PermissionCode.STAFF_CREATE_LOGIN
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         roles = request.POST.getlist('roles')
         confirmed_user_id = request.POST.get('confirmed_user_id')
 
@@ -441,7 +520,6 @@ class StaffCreateLoginView(StaffBasePermissionMixin, View):
                 else:
                     messages.success(request, f"Existing user linked to {staff.full_name}.")
             else:
-                # Phone conflict requiring explicit confirmation
                 context = {
                     'staff': staff,
                     'prompt': result,
@@ -459,7 +537,7 @@ class StaffChangeRolesView(StaffBasePermissionMixin, View):
     required_permission = PermissionCode.STAFF_CREATE_LOGIN
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         roles = request.POST.getlist('roles')
 
         try:
@@ -476,7 +554,7 @@ class StaffDeactivateUserView(StaffBasePermissionMixin, View):
     required_permission = PermissionCode.STAFF_CREATE_LOGIN
 
     def post(self, request, pk):
-        staff = get_object_or_404(StaffMember, id=pk, is_archived=False)
+        staff = get_object_or_404(StaffMember, id=pk)
         from apps.staff.services import deactivate_user
         if staff.user:
             deactivate_user(staff.user, actor=request.user, reason="Admin deactivated login from staff profile", request=request)
@@ -484,23 +562,123 @@ class StaffDeactivateUserView(StaffBasePermissionMixin, View):
         return redirect('staff:profile', pk=staff.id)
 
 
+class LinkStaffUserAccountView(StaffBasePermissionMixin, View):
+    """Link a staff member profile to an existing User account."""
+    required_permission = PermissionCode.STAFF_LINK_ACCOUNT
+
+    def post(self, request, pk):
+        staff = get_object_or_404(StaffMember, id=pk)
+        user_id = request.POST.get('user_id')
+        if not user_id:
+            messages.error(request, "Please select a user account to link.")
+            return redirect('staff:profile', pk=staff.id)
+
+        target_user = get_object_or_404(User, id=user_id)
+        try:
+            link_staff_user_account(staff, target_user, actor=request.user, request=request)
+            messages.success(request, f"Linked user account {target_user.phone_number} to {staff.full_name}.")
+        except Exception as e:
+            messages.error(request, f"Account linking failed: {str(e)}")
+
+        return redirect('staff:profile', pk=staff.id)
+
+
+class UploadStaffDocumentView(StaffBasePermissionMixin, View):
+    """Upload a private staff document."""
+    required_permission = PermissionCode.STAFF_MANAGE
+
+    def post(self, request, pk):
+        staff = get_object_or_404(StaffMember, id=pk)
+        uploaded_file = request.FILES.get('document')
+        document_type = request.POST.get('document_type')
+
+        if not uploaded_file:
+            messages.error(request, "Please select a file to upload.")
+            return redirect('staff:profile', pk=staff.id)
+
+        try:
+            upload_staff_document(staff, uploaded_file, document_type, actor=request.user, request=request)
+            messages.success(request, f"Document '{uploaded_file.name}' uploaded successfully.")
+        except Exception as e:
+            messages.error(request, f"Document upload failed: {str(e)}")
+
+        return redirect('staff:profile', pk=staff.id)
+
+
+class ArchiveStaffDocumentView(StaffBasePermissionMixin, View):
+    """Soft-archive a staff document."""
+    required_permission = PermissionCode.STAFF_MANAGE
+
+    def post(self, request, staff_pk=None, doc_pk=None, pk=None):
+        staff_id = staff_pk or pk
+        staff = get_object_or_404(StaffMember, id=staff_id)
+        doc = get_object_or_404(StaffDocument, id=doc_pk, staff=staff)
+
+        try:
+            archive_staff_document(doc, actor=request.user, request=request)
+            messages.success(request, f"Document '{doc.original_filename}' archived.")
+        except Exception as e:
+            messages.error(request, f"Failed to archive document: {str(e)}")
+
+        return redirect('staff:profile', pk=staff.id)
+
+
+class ServeStaffDocumentView(StaffBasePermissionMixin, View):
+    """
+    Download a private staff document.
+    Enforces staff.view_sensitive permission (Amendment 5).
+    """
+    required_permission = PermissionCode.STAFF_VIEW_SENSITIVE
+
+    def get(self, request, staff_pk=None, doc_pk=None, pk=None):
+        staff_id = staff_pk or pk
+        staff = get_object_or_404(StaffMember, id=staff_id)
+        doc = get_object_or_404(StaffDocument, id=doc_pk, staff=staff, is_archived=False)
+
+        storage = PrivateFileSystemStorage()
+        try:
+            resolved_doc = resolve_inside_root(storage.location, doc.file_path)
+        except UnsafeStoragePath:
+            record_auth_event(
+                request,
+                AuthEvent.EVENT_PERMISSION_DENIED,
+                user=request.user,
+                details={'action': 'path_traversal_prohibited', 'path': doc.file_path}
+            )
+            return HttpResponseForbidden("Path traversal attempt prohibited.")
+
+        if not resolved_doc.is_file():
+            raise Http404("Document file not found.")
+
+        file_obj = resolved_doc.open('rb')
+        response = FileResponse(file_obj, content_type=doc.mime_type or 'application/octet-stream')
+        response['Content-Disposition'] = f'attachment; filename="{doc.original_filename}"'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+
 class StaffExportCSVView(StaffBasePermissionMixin, View):
-    """Export staff directory to CSV with CSV-injection safety and audit logging."""
+    """
+    Export staff directory to CSV with CSV-injection safety and audit logging.
+    Masks sensitive data (national ID, emergency contact) if lacking staff.view_sensitive (Amendment 3).
+    """
     required_permission = PermissionCode.STAFF_EXPORT
 
     def get(self, request):
-        qs = StaffMember.objects.filter(is_archived=False).select_related('position').prefetch_related('shifts')
+        qs = StaffMember.objects.all().select_related('position', 'position__category').prefetch_related('shifts')
 
         # Apply directory filters
         q = request.GET.get('q', '').strip()
         category = request.GET.get('category', '').strip()
         status = request.GET.get('status', '').strip()
         if q:
-            qs = qs.filter(Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(staff_number__icontains=q))
+            qs = qs.filter(Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(staff_number__icontains=q) | Q(phone_number__icontains=q))
         if category:
-            qs = qs.filter(position__category=category)
+            qs = qs.filter(Q(position__category__code=category) | Q(position__category__id=category))
         if status:
             qs = qs.filter(status=status)
+
+        can_view_sensitive = request.user.is_superuser or user_has_permission(request.user, PermissionCode.STAFF_VIEW_SENSITIVE)
 
         def sanitize(val):
             s = str(val) if val is not None else ''
@@ -513,29 +691,43 @@ class StaffExportCSVView(StaffBasePermissionMixin, View):
         response['X-Content-Type-Options'] = 'nosniff'
 
         writer = csv.writer(response)
-        # Header (No sensitive fields)
         writer.writerow([
             'Staff Number', 'First Name', 'Last Name', 'Gender',
             'Position', 'Category', 'Employment Type', 'Status',
-            'Hire Date', 'Shifts', 'Phone Number', 'Email'
+            'Hire Date', 'Shifts', 'Phone Number', 'Email',
+            'National ID', 'Emergency Contact Name', 'Emergency Contact Phone'
         ])
 
         count = 0
         for staff in qs:
             shifts_str = ", ".join(s.name for s in staff.shifts.all())
+
+            # Sensitive fields masking
+            if can_view_sensitive:
+                nid = staff.national_id_number
+                em_name = staff.emergency_contact_name
+                em_phone = staff.emergency_contact_phone
+            else:
+                nid = ('*' * max(0, len(staff.national_id_number) - 3)) + staff.national_id_number[-3:] if staff.national_id_number else ''
+                em_name = '***MASKED***' if staff.emergency_contact_name else ''
+                em_phone = '***MASKED***' if staff.emergency_contact_phone else ''
+
             writer.writerow([
                 sanitize(staff.staff_number),
                 sanitize(staff.first_name),
                 sanitize(staff.last_name),
                 sanitize(staff.get_gender_display()),
-                sanitize(staff.position.title),
-                sanitize(staff.position.get_category_display()),
+                sanitize(staff.position.title if staff.position else ''),
+                sanitize(staff.position.category.name if staff.position and staff.position.category else ''),
                 sanitize(staff.get_employment_type_display()),
                 sanitize(staff.get_status_display()),
                 sanitize(staff.hire_date.strftime('%Y-%m-%d') if staff.hire_date else ''),
                 sanitize(shifts_str),
                 sanitize(staff.phone_number),
-                sanitize(staff.email)
+                sanitize(staff.email),
+                sanitize(nid),
+                sanitize(em_name),
+                sanitize(em_phone),
             ])
             count += 1
 
@@ -545,7 +737,7 @@ class StaffExportCSVView(StaffBasePermissionMixin, View):
             actor=request.user,
             object_type='StaffMember',
             object_id=request.user.id,
-            metadata={'rows_exported': count, 'query': q}
+            metadata={'rows_exported': count, 'query': q, 'sensitive_masked': not can_view_sensitive}
         )
 
         return response
@@ -615,10 +807,9 @@ class StaffAssignmentsView(StaffBasePermissionMixin, TemplateView):
         context['missing_subject_teachers'] = get_section_subjects_without_teacher(academic_year)
         context['workload'] = get_teacher_workload(academic_year)
         context['teachers'] = StaffMember.objects.filter(
-            position__category=PositionCategory.TEACHING,
-            status=StaffStatus.ACTIVE,
-            is_archived=False
-        ).select_related('position').prefetch_related('shifts').order_by('last_name')
+            position__category__code='TEACHING',
+            status=StaffStatus.ACTIVE
+        ).select_related('position', 'position__category').prefetch_related('shifts', 'specialisations').order_by('last_name')
 
         context['can_manage_assignments'] = user_has_permission(self.request.user, PermissionCode.ASSIGNMENTS_MANAGE)
         return context
@@ -812,3 +1003,147 @@ class TeacherMyProfileView(View):
             return redirect('core:dashboard')
 
         return redirect('staff:profile', pk=staff.id)
+
+
+class StaffReportsHubView(StaffBasePermissionMixin, TemplateView):
+    """Staff Reports Hub: distribution, workload, and sections without class teachers."""
+    required_permission = PermissionCode.STAFF_VIEW
+    template_name = 'staff/reports.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        year_id = self.request.GET.get('year')
+        if year_id:
+            academic_year = get_object_or_404(AcademicYear, id=year_id)
+        else:
+            academic_year = AcademicYear.objects.filter(is_current=True).first() or AcademicYear.objects.first()
+
+        context['academic_year'] = academic_year
+        context['academic_years'] = AcademicYear.objects.all().order_by('-start_date')
+
+        # 1. Distribution
+        from django.db.models import Count
+        context['category_counts'] = list(
+            StaffCategory.objects.annotate(
+                staff_count=Count('positions__staff_members')
+            ).order_by('order', 'name')
+        )
+        context['position_counts'] = list(
+            Position.objects.select_related('category').annotate(
+                staff_count=Count('staff_members')
+            ).order_by('category__order', 'order', 'title')
+        )
+        context['shift_counts'] = list(
+            Shift.objects.annotate(
+                staff_count=Count('staff_shift_assignments', filter=Q(staff_shift_assignments__is_active=True))
+            ).order_by('order')
+        )
+        context['status_counts'] = list(
+            StaffMember.objects.values('status').annotate(count=Count('id')).order_by('status')
+        )
+
+        # 2. Workload & Unassigned
+        if academic_year:
+            context['workload'] = get_teacher_workload(academic_year)
+            context['unassigned_class_teachers'] = get_sections_without_class_teacher(academic_year)
+            context['unassigned_subjects'] = get_section_subjects_without_teacher(academic_year)
+        else:
+            context['workload'] = []
+            context['unassigned_class_teachers'] = []
+            context['unassigned_subjects'] = []
+
+        context['can_manage_assignments'] = user_has_permission(self.request.user, PermissionCode.ASSIGNMENTS_MANAGE)
+        context['can_export'] = user_has_permission(self.request.user, PermissionCode.STAFF_EXPORT)
+        return context
+
+
+class ExportDistributionReportCSVView(StaffBasePermissionMixin, View):
+    """Export staff distribution report to CSV."""
+    required_permission = PermissionCode.STAFF_EXPORT
+
+    def get(self, request):
+        from django.db.models import Count
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="staff_distribution_{timezone.now().strftime("%Y%m%d_%H%M%S")}.csv"'
+        response['X-Content-Type-Options'] = 'nosniff'
+
+        writer = csv.writer(response)
+        writer.writerow(['Report: Staff Distribution by Category & Position'])
+        writer.writerow(['Category', 'Position', 'Active Staff Count'])
+
+        positions = Position.objects.select_related('category').annotate(
+            staff_count=Count('staff_members', filter=Q(staff_members__status=StaffStatus.ACTIVE))
+        ).order_by('category__order', 'order')
+
+        for pos in positions:
+            cat_name = pos.category.name if pos.category else 'Unassigned'
+            writer.writerow([cat_name, pos.title, pos.staff_count])
+
+        return response
+
+
+class ExportWorkloadReportCSVView(StaffBasePermissionMixin, View):
+    """Export teacher workload report for the academic year."""
+    required_permission = PermissionCode.STAFF_EXPORT
+
+    def get(self, request):
+        year_id = request.GET.get('year')
+        if year_id:
+            year = get_object_or_404(AcademicYear, id=year_id)
+        else:
+            year = AcademicYear.objects.filter(is_current=True).first() or AcademicYear.objects.first()
+
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="teacher_workload_{timezone.now().strftime("%Y%m%d_%H%M%S")}.csv"'
+        response['X-Content-Type-Options'] = 'nosniff'
+
+        writer = csv.writer(response)
+        writer.writerow([f'Teacher Workload Report - {year.name if year else "All"}'])
+        writer.writerow(['Staff Number', 'Teacher Name', 'Shifts', 'Class Teacher Sections', 'Subject Assignments Count', 'Total Assignments'])
+
+        workload = get_teacher_workload(year) if year else []
+        for w in workload:
+            teacher = w['staff']
+            ct_names = ", ".join(s.name for s in w['class_teacher_sections'])
+            shift_names = ", ".join(s.name for s in w['shifts'])
+            writer.writerow([
+                teacher.staff_number,
+                teacher.full_name,
+                shift_names,
+                ct_names,
+                w['subject_teacher_count'],
+                w['total_assignments']
+            ])
+
+        return response
+
+
+class ExportUnassignedSectionsReportCSVView(StaffBasePermissionMixin, View):
+    """Export sections without class teachers report to CSV."""
+    required_permission = PermissionCode.STAFF_EXPORT
+
+    def get(self, request):
+        year_id = request.GET.get('year')
+        if year_id:
+            year = get_object_or_404(AcademicYear, id=year_id)
+        else:
+            year = AcademicYear.objects.filter(is_current=True).first() or AcademicYear.objects.first()
+
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="unassigned_sections_{timezone.now().strftime("%Y%m%d_%H%M%S")}.csv"'
+        response['X-Content-Type-Options'] = 'nosniff'
+
+        writer = csv.writer(response)
+        writer.writerow([f'Sections Without Class Teacher - {year.name if year else "All"}'])
+        writer.writerow(['Grade Level', 'Section Name', 'Shift', 'Academic Year'])
+
+        sections = get_sections_without_class_teacher(year) if year else []
+        for s in sections:
+            writer.writerow([
+                s.grade_level.name if s.grade_level else '',
+                s.name,
+                s.shift.name if s.shift else '',
+                s.academic_year.name if s.academic_year else ''
+            ])
+
+        return response

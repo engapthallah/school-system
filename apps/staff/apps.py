@@ -35,12 +35,12 @@ class StaffConfig(AppConfig):
                     return True, f"Shift '{entity_obj.name}' has active class teacher assignments."
                 if SubjectTeacherAssignment.objects.filter(section__shift=entity_obj, is_active=True).exists():
                     return True, f"Shift '{entity_obj.name}' has active subject teacher assignments."
-                if StaffMember.objects.filter(shifts=entity_obj, is_archived=False).exclude(status=StaffStatus.LEFT).exists():
+                if StaffMember.objects.filter(shifts=entity_obj).exclude(status__in=[StaffStatus.RESIGNED, StaffStatus.TERMINATED]).exists():
                     return True, f"Shift '{entity_obj.name}' is referenced by active staff members."
 
             elif entity_type == 'position':
-                if StaffMember.objects.filter(position=entity_obj, is_archived=False).exclude(status=StaffStatus.LEFT).exists():
-                    return True, f"Position '{entity_obj.title}' is currently held by non-LEFT staff members."
+                if StaffMember.objects.filter(position=entity_obj).exclude(status__in=[StaffStatus.RESIGNED, StaffStatus.TERMINATED]).exists():
+                    return True, f"Position '{entity_obj.title}' is currently held by active staff members."
 
             return False, ""
 

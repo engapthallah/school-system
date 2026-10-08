@@ -379,7 +379,7 @@ def get_teacher_weekly_load(academic_year: Optional[AcademicYear] = None) -> Lis
 
     teachers = list(
         StaffMember.objects.filter(
-            position__category=PositionCategory.TEACHING,
+            position__category__code='TEACHING',
             status=StaffStatus.ACTIVE
         )
         .select_related('position')

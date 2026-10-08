@@ -9,6 +9,33 @@ from apps.core.models import BaseModel
 from apps.accounts.permissions import RoleCode
 
 
+class StaffCategory(BaseModel):
+    """Configurable category for staff positions (e.g. Teaching, Administrative, Support)."""
+    name = models.CharField(max_length=100, unique=True)
+    code = models.CharField(max_length=50, unique=True, db_index=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=1)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['order', 'name']
+        verbose_name = 'Staff Category'
+        verbose_name_plural = 'Staff Categories'
+
+    def __str__(self):
+        return self.name
+
+    def __eq__(self, other):
+        if isinstance(other, (str, PositionCategory)):
+            return self.code == str(other)
+        return super().__eq__(other)
+
+    def __hash__(self):
+        return super().__hash__()
+
+
 class PositionCategory(models.TextChoices):
     TEACHING = 'TEACHING', 'Teaching'
     ADMINISTRATIVE = 'ADMINISTRATIVE', 'Administrative'
@@ -26,7 +53,12 @@ class StaffStatus(models.TextChoices):
     ACTIVE = 'ACTIVE', 'Active'
     ON_LEAVE = 'ON_LEAVE', 'On Leave'
     SUSPENDED = 'SUSPENDED', 'Suspended'
-    LEFT = 'LEFT', 'Left'
+    RESIGNED = 'RESIGNED', 'Resigned'
+    TERMINATED = 'TERMINATED', 'Terminated'
+
+
+# Deprecated alias for backwards compatibility
+StaffStatus.LEFT = StaffStatus.RESIGNED
 
 
 class SeparationReason(models.TextChoices):
@@ -36,8 +68,36 @@ class SeparationReason(models.TextChoices):
     CONTRACT_ENDED = 'CONTRACT_ENDED', 'Contract Ended'
 
 
+class PositionQuerySet(models.QuerySet):
+    def filter(self, *args, **kwargs):
+        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
+            code = str(kwargs['category']).upper()
+            cat = StaffCategory.objects.filter(code=code).first()
+            if not cat:
+                cat, _ = StaffCategory.objects.get_or_create(
+                    code=code,
+                    defaults={'name': code.capitalize(), 'order': 1}
+                )
+            kwargs['category'] = cat
+        return super().filter(*args, **kwargs)
+
+
+class PositionManager(models.Manager.from_queryset(PositionQuerySet)):
+    def create(self, **kwargs):
+        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
+            code = str(kwargs['category']).upper()
+            cat = StaffCategory.objects.filter(code=code).first()
+            if not cat:
+                cat, _ = StaffCategory.objects.get_or_create(
+                    code=code,
+                    defaults={'name': code.capitalize(), 'order': 1}
+                )
+            kwargs['category'] = cat
+        return super().create(**kwargs)
+
+
 class Position(BaseModel):
-    """Position model representing staff roles in school (teaching, admin, support)."""
+    """Position model representing staff roles in school, linked to a configurable StaffCategory."""
     ROLE_CHOICES = [
         (RoleCode.TEACHER, 'Teacher'),
         (RoleCode.HEAD_TEACHER, 'Head Teacher'),
@@ -46,15 +106,40 @@ class Position(BaseModel):
     ]
 
     title = models.CharField(max_length=100, unique=True)
-    category = models.CharField(max_length=20, choices=PositionCategory.choices)
+    category = models.ForeignKey(StaffCategory, on_delete=models.PROTECT, related_name='positions')
     default_role_code = models.CharField(max_length=50, null=True, blank=True, choices=ROLE_CHOICES)
     is_active = models.BooleanField(default=True)
     order = models.PositiveIntegerField(default=1)
 
+    objects = PositionManager()
     history = HistoricalRecords()
 
     class Meta:
         ordering = ['order', 'title']
+
+    def __init__(self, *args, **kwargs):
+        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
+            code = str(kwargs['category']).upper()
+            cat = StaffCategory.objects.filter(code=code).first()
+            if not cat:
+                cat, _ = StaffCategory.objects.get_or_create(
+                    code=code,
+                    defaults={'name': code.capitalize(), 'order': 1}
+                )
+            kwargs['category'] = cat
+        super().__init__(*args, **kwargs)
+
+    def __setattr__(self, name, value):
+        if name == 'category' and isinstance(value, (str, PositionCategory)):
+            code = str(value).upper()
+            cat = StaffCategory.objects.filter(code=code).first()
+            if not cat:
+                cat, _ = StaffCategory.objects.get_or_create(
+                    code=code,
+                    defaults={'name': code.capitalize(), 'order': 1}
+                )
+            value = cat
+        super().__setattr__(name, value)
 
     def __str__(self):
         return self.title
@@ -154,7 +239,6 @@ class StaffMember(BaseModel):
         blank=True,
         related_name='staff_member'
     )
-    is_archived = models.BooleanField(default=False)
 
     history = HistoricalRecords()
 
@@ -191,6 +275,47 @@ class StaffMember(BaseModel):
     def category(self):
         return self.position.category if self.position else None
 
+    @property
+    def active_shift_assignments(self):
+        return self.shift_assignments.filter(is_active=True).select_related('shift')
+
+    @property
+    def active_shifts(self):
+        return [sa.shift for sa in self.active_shift_assignments]
+
+    @property
+    def shift_display(self):
+        active_shifts = list(self.active_shifts)
+        if not active_shifts:
+            active_shifts = list(self.shifts.all())
+        if not active_shifts:
+            return "None"
+        return " & ".join(s.name for s in sorted(active_shifts, key=lambda s: s.order))
+
+
+class StaffShiftAssignment(BaseModel):
+    """Historical shift assignment for a staff member (Morning, Afternoon, Both)."""
+    staff = models.ForeignKey(StaffMember, on_delete=models.CASCADE, related_name='shift_assignments')
+    shift = models.ForeignKey('academics.Shift', on_delete=models.PROTECT, related_name='staff_shift_assignments')
+    start_date = models.DateField(default=date.today)
+    end_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['-start_date', 'shift__order']
+        constraints = [
+            UniqueConstraint(
+                fields=['staff', 'shift'],
+                condition=Q(is_active=True),
+                name='unique_active_shift_per_staff'
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.staff.full_name} - {self.shift.name} ({'Active' if self.is_active else 'Inactive'})"
+
 
 class StaffStatusChange(models.Model):
     """Immutable log of staff member status changes."""
@@ -212,6 +337,8 @@ class ClassTeacherAssignment(BaseModel):
     """Assignment of a teacher as the primary class teacher of a section."""
     section = models.ForeignKey('academics.Section', on_delete=models.PROTECT, related_name='class_teacher_assignments')
     staff = models.ForeignKey(StaffMember, on_delete=models.PROTECT, related_name='class_teacher_assignments')
+    academic_year = models.ForeignKey('academics.AcademicYear', on_delete=models.PROTECT, related_name='class_teacher_assignments')
+    shift = models.ForeignKey('academics.Shift', on_delete=models.PROTECT, related_name='class_teacher_assignments')
     start_date = models.DateField(default=date.today)
     end_date = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
@@ -227,13 +354,27 @@ class ClassTeacherAssignment(BaseModel):
                 condition=Q(is_active=True),
                 name='unique_active_class_teacher_per_section'
             ),
+            UniqueConstraint(
+                fields=['staff', 'academic_year', 'shift'],
+                condition=Q(is_active=True),
+                name='unique_active_class_teacher_per_staff_year_shift'
+            ),
         ]
         indexes = [
             models.Index(fields=['section', 'staff', 'is_active']),
+            models.Index(fields=['staff', 'academic_year', 'shift', 'is_active']),
         ]
 
     def __str__(self):
         return f"Class Teacher: {self.staff.full_name} for {self.section}"
+
+    def save(self, *args, **kwargs):
+        if self.section:
+            if not self.academic_year_id:
+                self.academic_year = self.section.academic_year
+            if not self.shift_id:
+                self.shift = self.section.shift
+        super().save(*args, **kwargs)
 
 
 class SubjectTeacherAssignment(BaseModel):
@@ -263,3 +404,45 @@ class SubjectTeacherAssignment(BaseModel):
 
     def __str__(self):
         return f"Subject Teacher: {self.staff.full_name} for {self.subject.name} in {self.section}"
+
+
+class StaffDocument(BaseModel):
+    """Uploaded private document for a staff member (Contract, Certificates, ID copy, etc.)."""
+    DOCUMENT_TYPES = [
+        ('CONTRACT', 'Employment Contract'),
+        ('CERTIFICATE', 'Academic / Professional Certificate'),
+        ('ID_COPY', 'National ID / Passport Copy'),
+        ('RESUME', 'Resume / Curriculum Vitae'),
+        ('POLICE_CLEARANCE', 'Police Clearance / Background Check'),
+        ('OTHER', 'Other Document'),
+    ]
+
+    staff = models.ForeignKey(StaffMember, on_delete=models.CASCADE, related_name='documents')
+    document_type = models.CharField(max_length=30, choices=DOCUMENT_TYPES)
+    file_path = models.CharField(max_length=500)
+    file_name = models.CharField(max_length=255)
+    original_filename = models.CharField(max_length=255)
+    file_size = models.PositiveIntegerField(help_text="File size in bytes")
+    mime_type = models.CharField(max_length=100)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name='uploaded_staff_documents'
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    is_archived = models.BooleanField(default=False)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='archived_staff_documents'
+    )
+
+    class Meta:
+        ordering = ['-uploaded_at']
+
+    def __str__(self):
+        return f"{self.staff.staff_number} - {self.get_document_type_display()} ({self.original_filename})"

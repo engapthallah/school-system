@@ -152,7 +152,7 @@ def check_f_teacher_assignments_invalid() -> List[str]:
     for ca in class_assigns:
         staff = ca.staff
         section = ca.section
-        category = staff.position.category if staff.position else None
+        category = (staff.position.category.code if hasattr(staff.position.category, 'code') else staff.position.category) if staff.position and staff.position.category else None
         staff_shifts = set(staff.shifts.values_list('id', flat=True))
 
         if staff.status != StaffStatus.ACTIVE or category != PositionCategory.TEACHING or section.shift_id not in staff_shifts:
@@ -162,7 +162,7 @@ def check_f_teacher_assignments_invalid() -> List[str]:
     for sa in subj_assigns:
         staff = sa.staff
         section = sa.section
-        category = staff.position.category if staff.position else None
+        category = (staff.position.category.code if hasattr(staff.position.category, 'code') else staff.position.category) if staff.position and staff.position.category else None
         staff_shifts = set(staff.shifts.values_list('id', flat=True))
 
         if staff.status != StaffStatus.ACTIVE or category != PositionCategory.TEACHING or section.shift_id not in staff_shifts:
@@ -172,9 +172,9 @@ def check_f_teacher_assignments_invalid() -> List[str]:
 
 
 def check_g_left_staff_active_assignments_or_login() -> List[str]:
-    """Check g: Staff with status LEFT that still have active assignments or an active login."""
+    """Check g: Staff with status RESIGNED/TERMINATED that still have active assignments or an active login."""
     offending = []
-    left_staff = StaffMember.objects.filter(status=StaffStatus.LEFT).select_related('user')
+    left_staff = StaffMember.objects.filter(status__in=[StaffStatus.RESIGNED, StaffStatus.TERMINATED]).select_related('user')
     for staff in left_staff:
         has_active_class = staff.class_teacher_assignments.filter(is_active=True).exists()
         has_active_subj = staff.subject_teacher_assignments.filter(is_active=True).exists()
@@ -234,10 +234,10 @@ def check_i_closures_overlapping_submitted_sessions() -> List[str]:
 
 
 def check_j_active_users_for_left_staff() -> List[str]:
-    """Check j: Users linked to a StaffMember that are active while the staff member is LEFT."""
+    """Check j: Users linked to a StaffMember that are active while the staff member is RESIGNED/TERMINATED."""
     offending = []
     left_staff_active_users = StaffMember.objects.filter(
-        status=StaffStatus.LEFT,
+        status__in=[StaffStatus.RESIGNED, StaffStatus.TERMINATED],
         user__isnull=False,
         user__is_active=True
     ).select_related('user')

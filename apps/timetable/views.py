@@ -518,7 +518,7 @@ class SectionCellModalView(View):
                 continue
 
             teacher = asgn.staff
-            if teacher.status == StaffStatus.LEFT:
+            if teacher.status in (StaffStatus.RESIGNED, StaffStatus.TERMINATED):
                 subject_options.append({
                     'subject': subj,
                     'teacher': teacher,
