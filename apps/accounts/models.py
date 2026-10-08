@@ -103,7 +103,11 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
 
     @property
     def get_full_name(self):
-        return f"{self.first_name} {self.last_name}".strip()
+        class CallableString(str):
+            def __call__(self):
+                return str(self)
+
+        return CallableString(f"{self.first_name} {self.last_name}".strip())
 
     def has_role(self, role_code):
         """Check if user has a specific role code."""
@@ -156,3 +160,15 @@ class AuthEvent(models.Model):
 
     def __str__(self):
         return f"[{self.timestamp.strftime('%Y-%m-%d %H:%M:%S')}] {self.event_type} - {self.username_or_phone_attempted or (self.user.phone_number if self.user else 'Unknown')}"
+
+
+from django.db.models.signals import m2m_changed
+from django.dispatch import receiver
+
+
+@receiver(m2m_changed, sender=User.roles.through)
+def invalidate_user_role_cache_on_m2m(sender, instance, action, **kwargs):
+    """Automatically invalidate cached role codes whenever user roles change."""
+    if action.startswith('post_'):
+        if isinstance(instance, User) and hasattr(instance, '_cached_role_codes'):
+            delattr(instance, '_cached_role_codes')

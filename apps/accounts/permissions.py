@@ -55,6 +55,15 @@ class PermissionCode:
     STAFF_ATTENDANCE_VIEW_OWN = 'staff_attendance.view_own'
     STAFF_ATTENDANCE_CONFIGURE_SPECIAL_DAY = 'staff_attendance.configure_special_day'
 
+    # Student Lifecycle & Governance Permissions (Stage 6)
+    STUDENT_LIFECYCLE_MANAGE = 'students.lifecycle_manage'
+    STUDENT_WITHDRAW = 'students.withdraw'
+    STUDENT_GRADUATE = 'students.graduate'
+    STUDENT_REINSTATE = 'students.reinstate'
+    STUDENT_TRANSFER = 'students.transfer'
+    STUDENT_AUDIT_VIEW = 'students.audit_view'
+    STUDENT_REPORTS_VIEW = 'students.reports_view'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
@@ -67,6 +76,8 @@ ROLE_PERMISSIONS = {
         'attendance.export', 'attendance.view_notes', 'attendance.view_section', 'attendance.take',
         'staff_attendance.take', 'staff_attendance.correct', 'staff_attendance.view_all',
         'staff_attendance.export', 'staff_attendance.view_notes', 'staff_attendance.configure_special_day',
+        'students.lifecycle_manage', 'students.withdraw', 'students.graduate', 'students.reinstate',
+        'students.transfer', 'students.audit_view', 'students.reports_view',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
@@ -79,6 +90,8 @@ ROLE_PERMISSIONS = {
     RoleCode.REGISTRAR: [
         'view_dashboard', 'view_academics', 'manage_students', 'view_students', 'manage_guardians', 'view_guardians', 'manage_enrollments',
         'view_promotion_history', 'attendance.view_all', 'attendance.view_section',
+        'students.lifecycle_manage', 'students.withdraw', 'students.graduate', 'students.reinstate',
+        'students.transfer', 'students.audit_view', 'students.reports_view',
     ],
     RoleCode.PARENT: [
         'view_dashboard', 'view_child_records', 'view_child_attendance', 'pay_fees'
@@ -93,6 +106,13 @@ def get_user_role_codes(user):
     if not hasattr(user, '_cached_role_codes'):
         user._cached_role_codes = set(user.roles.values_list('code', flat=True))
     return user._cached_role_codes
+
+
+def invalidate_user_role_cache(user):
+    """Explicitly invalidate cached role codes on a user instance."""
+    if user and hasattr(user, '_cached_role_codes'):
+        delattr(user, '_cached_role_codes')
+
 
 
 def user_has_any_role(user, allowed_roles):

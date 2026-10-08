@@ -1286,6 +1286,39 @@ def execute_promotion(draft_id, actor, request=None):
 
     PromotionRunItem.objects.bulk_create(run_items_to_create, batch_size=1000)
 
+    # Record bulk StudentLifecycleEvent entries for complete governance traceability
+    from apps.students.models import StudentLifecycleEvent, LifecycleActionType
+    lifecycle_events_to_create = []
+    action_map = {
+        PromotionOutcome.PROMOTE: LifecycleActionType.PROMOTE,
+        PromotionOutcome.REPEAT: LifecycleActionType.REPEAT,
+        PromotionOutcome.GRADUATE: LifecycleActionType.GRADUATE,
+        PromotionOutcome.WITHDRAW: LifecycleActionType.WITHDRAW,
+    }
+    for item in items:
+        sid = item.student_id
+        student = locked_students[sid]
+        prev = item_prev_state[sid]
+        target_en = target_enrollment_student_map.get(sid)
+        lifecycle_events_to_create.append(
+            StudentLifecycleEvent(
+                student=student,
+                action_type=action_map.get(item.outcome, LifecycleActionType.PROMOTE),
+                effective_date=draft.target_year.start_date,
+                reason=f"Bulk Year-End Promotion ({draft.source_year.name} -> {draft.target_year.name})",
+                actor=actor,
+                source_enrollment=item.source_enrollment,
+                target_enrollment=target_en,
+                source_section=item.source_enrollment.section if item.source_enrollment else None,
+                target_section=item.target_section,
+                old_status=prev['student_previous_status'],
+                new_status=student.status,
+                metadata={'promotion_run_id': str(run.id), 'draft_id': str(draft.id)}
+            )
+        )
+    if lifecycle_events_to_create:
+        StudentLifecycleEvent.objects.bulk_create(lifecycle_events_to_create, batch_size=1000)
+
     # Mark draft executed and link to run
     draft.status = PromotionDraftStatus.EXECUTED
     draft.executed_run = run
@@ -1455,21 +1488,22 @@ def rollback_promotion(run_id_or_obj, actor, reason, request=None):
             students_to_restore.append(item.student)
 
     # Apply bulk update with history
-    if source_enrollments_to_restore:
-        bulk_update_with_history(
-            source_enrollments_to_restore,
-            Enrollment,
-            ['status', 'end_date'],
-            batch_size=1000,
-            default_user=actor,
-            default_change_reason=rollback_reason_text
-        )
-
+    # Cancel target enrollments FIRST so the student never has two concurrent active enrollments
     if target_enrollments_to_cancel:
         bulk_update_with_history(
             target_enrollments_to_cancel,
             Enrollment,
             ['status'],
+            batch_size=1000,
+            default_user=actor,
+            default_change_reason=rollback_reason_text
+        )
+
+    if source_enrollments_to_restore:
+        bulk_update_with_history(
+            source_enrollments_to_restore,
+            Enrollment,
+            ['status', 'end_date'],
             batch_size=1000,
             default_user=actor,
             default_change_reason=rollback_reason_text
