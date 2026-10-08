@@ -1,6 +1,7 @@
 import uuid
 from django.db import models
 from django.db.models import Q, UniqueConstraint
+from django.core.exceptions import ValidationError
 from django.conf import settings
 from simple_history.models import HistoricalRecords
 from apps.core.models import BaseModel
@@ -214,20 +215,125 @@ class Enrollment(BaseModel):
         related_name='capacity_overrides'
     )
 
+    reason = models.TextField(blank=True, default='', help_text="Reason for enrollment or status change.")
+
     history = HistoricalRecords()
 
     class Meta:
         ordering = ['-start_date']
+        indexes = [
+            models.Index(fields=['student', 'status'], name='enroll_student_status_idx'),
+            models.Index(fields=['academic_year', 'section', 'status'], name='enroll_yr_sec_status_idx'),
+        ]
         constraints = [
             UniqueConstraint(
                 fields=['student', 'academic_year'],
                 condition=Q(status='ENROLLED'),
                 name='unique_active_enrollment_per_year'
+            ),
+            UniqueConstraint(
+                fields=['student'],
+                condition=Q(status='ENROLLED'),
+                name='unique_active_enrollment_per_student'
             )
         ]
 
     def __str__(self):
         return f"{self.student} in {self.section} ({self.academic_year.name})"
+
+    def clean(self):
+        super().clean()
+        if self.section and self.academic_year and self.section.academic_year_id != self.academic_year_id:
+            raise ValidationError({'section': "Section academic year must match enrollment academic year."})
+
+        # Service / Model layer validation: A student has exactly one active enrollment across the system at any time
+        if self.status == EnrollmentStatus.ENROLLED:
+            active_qs = Enrollment.objects.filter(
+                student=self.student,
+                status=EnrollmentStatus.ENROLLED
+            )
+            if self.pk:
+                active_qs = active_qs.exclude(pk=self.pk)
+            if active_qs.exists():
+                existing = active_qs.first()
+                raise ValidationError(
+                    f"Student already has an active enrollment in {existing.section} ({existing.academic_year.name}). "
+                    "A student can have at most one active enrollment at any time."
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+
+class LifecycleActionType:
+    ENROLL = 'ENROLL'
+    PROMOTE = 'PROMOTE'
+    REPEAT = 'REPEAT'
+    SECTION_TRANSFER = 'SECTION_TRANSFER'
+    WITHDRAW = 'WITHDRAW'
+    TRANSFER_OUT = 'TRANSFER_OUT'
+    GRADUATE = 'GRADUATE'
+    REINSTATE = 'REINSTATE'
+    SUSPEND = 'SUSPEND'
+    UNSUSPEND = 'UNSUSPEND'
+
+    CHOICES = [
+        (ENROLL, 'Enrollment Created'),
+        (PROMOTE, 'Promoted'),
+        (REPEAT, 'Repeated Grade'),
+        (SECTION_TRANSFER, 'Section Transfer'),
+        (WITHDRAW, 'Withdrawn'),
+        (TRANSFER_OUT, 'Transferred Out'),
+        (GRADUATE, 'Graduated'),
+        (REINSTATE, 'Reinstated'),
+        (SUSPEND, 'Suspended'),
+        (UNSUSPEND, 'Unsuspended'),
+    ]
+
+
+class StudentLifecycleEvent(BaseModel):
+    """
+    Append-only governance record capturing every lifecycle action performed on a student.
+    Immutable: records cannot be updated or deleted once created.
+    """
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='lifecycle_events')
+    action_type = models.CharField(max_length=30, choices=LifecycleActionType.CHOICES, db_index=True)
+    effective_date = models.DateField(db_index=True)
+    reason = models.TextField(help_text="Required rationale for governance and compliance.")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='student_lifecycle_actions')
+    
+    source_enrollment = models.ForeignKey(Enrollment, on_delete=models.SET_NULL, null=True, blank=True, related_name='lifecycle_events_as_source')
+    target_enrollment = models.ForeignKey(Enrollment, on_delete=models.SET_NULL, null=True, blank=True, related_name='lifecycle_events_as_target')
+    
+    source_section = models.ForeignKey('academics.Section', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    target_section = models.ForeignKey('academics.Section', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    
+    old_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES, blank=True, default='')
+    new_status = models.CharField(max_length=30, choices=StudentStatus.CHOICES, blank=True, default='')
+    
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['-effective_date', '-created_at']
+        indexes = [
+            models.Index(fields=['student', '-effective_date'], name='lifecycle_student_date_idx'),
+            models.Index(fields=['action_type', '-effective_date'], name='lifecycle_action_date_idx'),
+            models.Index(fields=['-created_at'], name='lifecycle_created_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.student} - {self.get_action_type_display()} on {self.effective_date}"
+
+    def save(self, *args, **kwargs):
+        if self.pk and StudentLifecycleEvent.objects.filter(pk=self.pk).exists():
+            raise PermissionError("StudentLifecycleEvent records are append-only and cannot be modified.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError("StudentLifecycleEvent records are append-only and cannot be deleted.")
+
 
 
 class CapacityOverrideStatus:

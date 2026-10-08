@@ -3,7 +3,7 @@ from simple_history.admin import SimpleHistoryAdmin
 from apps.students.models import (
     Student, Guardian, StudentGuardian, Enrollment, StudentStatusChange,
     StudentDocument, AdmissionCounter, PromotionRun, PromotionRunItem,
-    PromotionDraft, PromotionDraftItem, CapacityOverrideRequest
+    PromotionDraft, PromotionDraftItem, CapacityOverrideRequest, StudentLifecycleEvent
 )
 
 
@@ -109,5 +109,14 @@ class PromotionDraftItemAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = ('draft', 'student', 'outcome', 'target_section', 'is_manual_override', 'flag')
     list_filter = ('outcome', 'flag', 'is_manual_override')
     search_fields = ('student__admission_number', 'student__first_name', 'student__last_name')
+
+
+@admin.register(StudentLifecycleEvent)
+class StudentLifecycleEventAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ('student', 'action_type', 'effective_date', 'old_status', 'new_status', 'actor', 'created_at')
+    list_filter = ('action_type', 'effective_date', 'created_at')
+    search_fields = ('student__admission_number', 'student__first_name', 'student__last_name', 'reason')
+    date_hierarchy = 'effective_date'
+
 
 
