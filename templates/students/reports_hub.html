@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+
+{% block title %}Records Governance Reports Hub - {{ SCHOOL_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-6">
+
+  <!-- Header & Navigation -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div>
+      <nav class="flex text-xs font-semibold text-slate-500 dark:text-slate-400 space-x-2 mb-2">
+        <a href="{% url 'core:dashboard' %}" class="hover:underline text-slate-600 dark:text-slate-300">Home</a>
+        <span>/</span>
+        <a href="{% url 'students:directory' %}" class="hover:underline text-slate-600 dark:text-slate-300">Students</a>
+        <span>/</span>
+        <span class="text-indigo-600 dark:text-indigo-400">Reports Hub</span>
+      </nav>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Records & Governance Reports Hub</h1>
+      <p class="text-xs text-slate-500 mt-1">Enrollment capacity utilization, student movement, withdrawals, and statutory school records.</p>
+    </div>
+
+    <!-- Export Actions -->
+    <div class="flex items-center gap-2">
+      <a href="{% url 'students:export_reports_csv' %}?type={{ report_type }}&year={{ selected_year_id|default:'' }}&date_from={{ date_from|default:'' }}&date_to={{ date_to|default:'' }}&outcome={{ outcome_filter|default:'' }}"
+         class="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5 shadow-sm">
+        <span>📥 Export CSV</span>
+      </a>
+      <a href="{% url 'students:export_reports_pdf' %}?type={{ report_type }}&year={{ selected_year_id|default:'' }}&date_from={{ date_from|default:'' }}&date_to={{ date_to|default:'' }}&outcome={{ outcome_filter|default:'' }}"
+         class="btn-primary text-xs py-2 px-3 flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 shadow-sm text-white">
+        <span>📄 Export PDF</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Report Type Tabs -->
+  <div class="border-b border-slate-200 dark:border-slate-700 flex gap-6 text-sm overflow-x-auto">
+    <a href="?type=enrollment_summary&year={{ selected_year_id|default:'' }}"
+       class="py-2.5 border-b-2 font-semibold whitespace-nowrap transition {% if report_type == 'enrollment_summary' %}border-indigo-600 text-indigo-600 font-bold{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+       📊 Class Capacity & Enrollment Summary
+    </a>
+    <a href="?type=withdrawals_transfers&year={{ selected_year_id|default:'' }}"
+       class="py-2.5 border-b-2 font-semibold whitespace-nowrap transition {% if report_type == 'withdrawals_transfers' %}border-indigo-600 text-indigo-600 font-bold{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+       🚪 Withdrawals & Transfers Movement
+    </a>
+    <a href="?type=promotion_outcome&year={{ selected_year_id|default:'' }}"
+       class="py-2.5 border-b-2 font-semibold whitespace-nowrap transition {% if report_type == 'promotion_outcome' %}border-indigo-600 text-indigo-600 font-bold{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+       🎓 Promotion Outcomes Report
+    </a>
+  </div>
+
+  <!-- Filters Bar -->
+  <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-wrap items-end gap-4">
+    <form method="get" class="flex flex-wrap items-end gap-4 w-full">
+      <input type="hidden" name="type" value="{{ report_type }}">
+      
+      <div class="w-64">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Academic Year</label>
+        <select name="year" class="input-field py-1.5 text-xs">
+          {% for y in years %}
+          <option value="{{ y.id }}" {% if selected_year_id == y.id|stringformat:'s' or not selected_year_id and y.is_current %}selected{% endif %}>
+            {{ y.name }} {% if y.is_current %}(Current){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      {% if report_type == 'withdrawals_transfers' %}
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Date From</label>
+        <input type="date" name="date_from" value="{{ date_from|default:'' }}" class="input-field py-1.5 text-xs">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Date To</label>
+        <input type="date" name="date_to" value="{{ date_to|default:'' }}" class="input-field py-1.5 text-xs">
+      </div>
+      {% endif %}
+
+      {% if report_type == 'promotion_outcome' %}
+      <div class="w-48">
+        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Outcome Filter</label>
+        <select name="outcome" class="input-field py-1.5 text-xs">
+          <option value="">All Outcomes</option>
+          <option value="PROMOTE" {% if outcome_filter == 'PROMOTE' %}selected{% endif %}>Promoted</option>
+          <option value="REPEAT" {% if outcome_filter == 'REPEAT' %}selected{% endif %}>Repeated</option>
+          <option value="GRADUATE" {% if outcome_filter == 'GRADUATE' %}selected{% endif %}>Graduated</option>
+          <option value="WITHDRAW" {% if outcome_filter == 'WITHDRAW' %}selected{% endif %}>Withdrawn</option>
+        </select>
+      </div>
+      {% endif %}
+
+      <button type="submit" class="btn-primary text-xs py-2 px-4">Update Report</button>
+    </form>
+  </div>
+
+  {% if report_type == 'enrollment_summary' %}
+  <!-- Enrollment Capacity Summary -->
+  <div class="space-y-6">
+    <!-- Key Metric Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <span class="text-xs text-slate-500 uppercase font-bold">Total Enrolled Students</span>
+        <p class="text-3xl font-extrabold text-slate-900 dark:text-white mt-1">{{ summary.total_enrolled }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <span class="text-xs text-slate-500 uppercase font-bold">Total Class Capacity</span>
+        <p class="text-3xl font-extrabold text-slate-900 dark:text-white mt-1">{{ summary.total_capacity }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <span class="text-xs text-slate-500 uppercase font-bold">Overall Utilization Rate</span>
+        <div class="flex items-center gap-3 mt-1">
+          <p class="text-3xl font-extrabold {% if summary.utilization_pct > 95 %}text-rose-600{% elif summary.utilization_pct > 80 %}text-amber-600{% else %}text-emerald-600{% endif %}">
+            {{ summary.utilization_pct }}%
+          </p>
+          <div class="w-full bg-slate-200 dark:bg-slate-700 h-2.5 rounded-full overflow-hidden flex-1">
+            <div class="h-2.5 rounded-full {% if summary.utilization_pct > 95 %}bg-rose-500{% elif summary.utilization_pct > 80 %}bg-amber-500{% else %}bg-emerald-500{% endif %}" style="width: {{ summary.utilization_pct }}%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section Capacity Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+        <h3 class="font-bold text-slate-900 dark:text-white text-sm">Class Sections Capacity Breakdown</h3>
+        <span class="text-xs text-slate-400 font-mono">{{ summary.sections|length }} active sections</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+          <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase font-semibold text-slate-500">
+            <tr>
+              <th class="px-4 py-3 text-left">Grade Level</th>
+              <th class="px-4 py-3 text-left">Section</th>
+              <th class="px-4 py-3 text-center">Capacity</th>
+              <th class="px-4 py-3 text-center">Enrolled</th>
+              <th class="px-4 py-3 text-center">Available Seats</th>
+              <th class="px-4 py-3 text-left">Utilization Progress</th>
+              <th class="px-4 py-3 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+            {% for r in summary.sections %}
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-755 transition">
+              <td class="px-4 py-3 font-bold text-slate-900 dark:text-white">{{ r.grade_name }}</td>
+              <td class="px-4 py-3 font-medium text-slate-700 dark:text-slate-300">
+                <a href="{% url 'students:section_roster' r.section.id %}" class="text-indigo-600 dark:text-indigo-400 hover:underline">
+                  {{ r.section_name }}
+                </a>
+              </td>
+              <td class="px-4 py-3 text-center font-mono text-slate-500">{{ r.capacity }}</td>
+              <td class="px-4 py-3 text-center font-bold font-mono text-slate-900 dark:text-white">{{ r.enrolled_count }}</td>
+              <td class="px-4 py-3 text-center font-mono {% if r.available_seats == 0 %}text-rose-600 font-bold{% else %}text-emerald-600{% endif %}">{{ r.available_seats }}</td>
+              <td class="px-4 py-3">
+                <div class="flex items-center gap-2">
+                  <div class="w-32 bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
+                    <div class="h-2 rounded-full {% if r.is_over_capacity %}bg-rose-600{% elif r.is_full %}bg-rose-500{% elif r.utilization_pct > 80 %}bg-amber-500{% else %}bg-emerald-500{% endif %}" style="width: {{ r.utilization_pct }}%"></div>
+                  </div>
+                  <span class="text-[11px] font-mono text-slate-500">{{ r.utilization_pct }}%</span>
+                </div>
+              </td>
+              <td class="px-4 py-3 text-center">
+                {% if r.is_over_capacity %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">Over Limit</span>
+                {% elif r.is_full %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Full (35)</span>
+                {% else %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">Seats Open</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">No active class sections found for selected academic year.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {% elif report_type == 'withdrawals_transfers' %}
+  <!-- Withdrawals and Transfers Movement Table -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+    <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+      <h3 class="font-bold text-slate-900 dark:text-white text-sm">Student Departures & External Transfers Log</h3>
+      <span class="text-xs text-slate-400 font-mono">{{ departures|length }} departures recorded</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+        <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase font-semibold text-slate-500">
+          <tr>
+            <th class="px-4 py-3 text-left">Effective Date</th>
+            <th class="px-4 py-3 text-left">Student</th>
+            <th class="px-4 py-3 text-left">Type</th>
+            <th class="px-4 py-3 text-left">Last Section</th>
+            <th class="px-4 py-3 text-left">Destination / Recorded Reason</th>
+            <th class="px-4 py-3 text-left">Processed By</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+          {% for ev in departures %}
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-750 transition">
+            <td class="px-4 py-3 font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">{{ ev.effective_date }}</td>
+            <td class="px-4 py-3">
+              <a href="{% url 'students:profile' ev.student.id %}?tab=lifecycle" class="font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
+                {{ ev.student.get_full_name }}
+              </a>
+              <span class="block text-[11px] font-mono text-slate-400">{{ ev.student.admission_number|default:"Pending" }}</span>
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap">
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold {% if ev.action_type == 'TRANSFER_OUT' %}bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300{% else %}bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300{% endif %}">
+                {{ ev.get_action_type_display }}
+              </span>
+            </td>
+            <td class="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+              {{ ev.source_section.grade_level.name|default:"" }} - {{ ev.source_section.name|default:"-" }}
+            </td>
+            <td class="px-4 py-3 text-slate-700 dark:text-slate-300">
+              {{ ev.reason }}
+            </td>
+            <td class="px-4 py-3 text-slate-500 whitespace-nowrap">
+              {{ ev.actor.get_full_name|default:"System" }}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="px-4 py-8 text-center text-slate-500">
+              No withdrawals or external transfers recorded for the selected filters.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% elif report_type == 'promotion_outcome' %}
+  <!-- Promotion Outcome Report View -->
+  <div class="space-y-6">
+    <!-- Outcome Metric Cards -->
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-4">
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <span class="text-xs text-slate-500 uppercase font-bold">Total Evaluated</span>
+        <p class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">{{ promo_data.total_processed }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
+        <span class="text-xs text-emerald-600 uppercase font-bold">Promoted</span>
+        <p class="text-2xl font-extrabold text-emerald-600 mt-1">{{ promo_data.total_promoted }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-amber-200 dark:border-amber-800 shadow-sm">
+        <span class="text-xs text-amber-600 uppercase font-bold">Repeated</span>
+        <p class="text-2xl font-extrabold text-amber-600 mt-1">{{ promo_data.total_repeated }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800 shadow-sm">
+        <span class="text-xs text-indigo-600 uppercase font-bold">Graduated (G8)</span>
+        <p class="text-2xl font-extrabold text-indigo-600 mt-1">{{ promo_data.total_graduated }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-rose-200 dark:border-rose-800 shadow-sm">
+        <span class="text-xs text-rose-600 uppercase font-bold">Withdrawn</span>
+        <p class="text-2xl font-extrabold text-rose-600 mt-1">{{ promo_data.total_withdrawn }}</p>
+      </div>
+    </div>
+
+    <!-- Detailed Students Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+        <h3 class="font-bold text-slate-900 dark:text-white text-sm">Executed Student Transition Outcomes</h3>
+        <span class="text-xs text-slate-400 font-mono">{{ promo_data.items|length }} students processed</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+          <thead class="bg-slate-50 dark:bg-slate-700/50 uppercase font-semibold text-slate-500">
+            <tr>
+              <th class="px-4 py-3 text-left">Student</th>
+              <th class="px-4 py-3 text-left">Outcome</th>
+              <th class="px-4 py-3 text-left">Previous Grade / Section</th>
+              <th class="px-4 py-3 text-left">Target Grade / Section</th>
+              <th class="px-4 py-3 text-left">Execution Date</th>
+              <th class="px-4 py-3 text-left">Processed By</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+            {% for item in promo_data.items %}
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-750 transition">
+              <td class="px-4 py-3">
+                <a href="{% url 'students:profile' item.student.id %}?tab=lifecycle" class="font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
+                  {{ item.student.get_full_name }}
+                </a>
+                <span class="block text-[11px] font-mono text-slate-400">{{ item.student.admission_number }}</span>
+              </td>
+              <td class="px-4 py-3 whitespace-nowrap">
+                {% if item.outcome == 'PROMOTE' %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">Promoted</span>
+                {% elif item.outcome == 'REPEAT' %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">Repeated</span>
+                {% elif item.outcome == 'GRADUATE' %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300">Graduated</span>
+                {% else %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300">Withdrawn</span>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                {{ item.source_enrollment.section.grade_level.name }} - {{ item.source_enrollment.section.name }}
+              </td>
+              <td class="px-4 py-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                {% if item.target_enrollment %}
+                  {{ item.target_enrollment.section.grade_level.name }} - {{ item.target_enrollment.section.name }}
+                {% else %}
+                  <span class="text-slate-400 italic">None (Completed)</span>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                {{ item.run.executed_at|date:"Y-m-d H:i" }}
+              </td>
+              <td class="px-4 py-3 text-slate-500 whitespace-nowrap">
+                {{ item.run.executed_by.get_full_name|default:"System" }}
+              </td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="6" class="px-4 py-8 text-center text-slate-500">
+                No promotion run records executed for the selected filters.
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
