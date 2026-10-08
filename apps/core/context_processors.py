@@ -60,6 +60,20 @@ def site_context(request):
             'icon': 'promotion',
         })
 
+    # 5b. Records Governance & Reports (Stage 6)
+    if user_has_permission(user, 'students.audit_view'):
+        nav_items.append({
+            'title': 'Lifecycle Audit',
+            'url_name': 'students:audit_log',
+            'icon': 'audit',
+        })
+    if user_has_permission(user, 'students.reports_view'):
+        nav_items.append({
+            'title': 'Records & Reports',
+            'url_name': 'students:reports_hub',
+            'icon': 'reports',
+        })
+
     # 6. Staff & Assignments (Admin and Head Teacher)
     if user_has_permission(user, 'staff.view'):
         nav_items.append({

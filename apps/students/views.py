@@ -284,6 +284,55 @@ class StudentProfileView(LoginRequiredMixin, TemplateView):
         context['archived_documents'] = archived_docs
         context['document_types'] = StudentDocument.DOCUMENT_TYPES
         context['registered_tabs'] = get_registered_profile_tabs(user, student)
+
+        # Lifecycle governance data (Stage 6)
+        from apps.students.selectors import get_student_lifecycle_timeline
+        from apps.students.lifecycle_services import can_manage_student_lifecycle
+        context['lifecycle_events'] = get_student_lifecycle_timeline(student, user)
+        context['can_manage_lifecycle'] = can_manage_student_lifecycle(user)
+
+        # Sections for transfer/reinstatement (same academic year & active)
+        active_enrollment = student.enrollments.filter(status=EnrollmentStatus.ENROLLED).select_related('section', 'academic_year').first()
+        context['active_enrollment'] = active_enrollment
+        if active_enrollment:
+            context['eligible_transfer_sections'] = Section.objects.filter(
+                academic_year=active_enrollment.academic_year,
+                grade_level=active_enrollment.section.grade_level,
+                is_active=True
+            ).exclude(id=active_enrollment.section_id)
+        else:
+            context['eligible_transfer_sections'] = Section.objects.none()
+
+        # Eligible promotion sections (next grade level order)
+        if active_enrollment and not active_enrollment.section.grade_level.is_final_level:
+            next_grade_order = active_enrollment.section.grade_level.order + 1
+            context['eligible_promotion_sections'] = Section.objects.filter(
+                grade_level__order=next_grade_order,
+                is_active=True
+            ).select_related('academic_year', 'grade_level').order_by('academic_year__start_date', 'name')
+        else:
+            context['eligible_promotion_sections'] = Section.objects.none()
+
+        # Eligible repeat sections (same grade level, active)
+        if active_enrollment:
+            context['eligible_repeat_sections'] = Section.objects.filter(
+                grade_level=active_enrollment.section.grade_level,
+                is_active=True
+            ).exclude(id=active_enrollment.section_id).select_related('academic_year', 'grade_level').order_by('academic_year__start_date', 'name')
+        else:
+            context['eligible_repeat_sections'] = Section.objects.none()
+
+        # All active sections for reinstatement
+        from apps.academics.models import AcademicYear
+        current_year = AcademicYear.objects.filter(is_current=True).first() or AcademicYear.objects.order_by('-start_date').first()
+        if current_year:
+            context['all_reinstatement_sections'] = Section.objects.filter(
+                academic_year=current_year,
+                is_active=True
+            ).select_related('grade_level').order_by('grade_level__order', 'name')
+        else:
+            context['all_reinstatement_sections'] = Section.objects.none()
+
         return context
 
 
@@ -564,6 +613,17 @@ class CreateParentAccountView(LoginRequiredMixin, RoleRequiredMixin, View):
     def post(self, request, guardian_id, *args, **kwargs):
         guardian = get_object_or_404(Guardian, id=guardian_id)
         confirmed_user_id = request.POST.get('confirmed_user_id')
+
+        import phonenumbers
+        try:
+            parsed = phonenumbers.parse(guardian.phone_number, None)
+            if not phonenumbers.is_valid_number(parsed) and phonenumbers.is_possible_number(parsed):
+                messages.warning(
+                    request,
+                    f"Notice: Phone number {guardian.phone_number} is possible but failed strict validity check."
+                )
+        except Exception:
+            pass
 
         res = create_parent_account_for_guardian(guardian, request.user, confirmed_user_id=confirmed_user_id)
 

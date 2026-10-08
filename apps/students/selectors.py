@@ -394,3 +394,193 @@ def get_excluded_students(source_year, target_year, reason=None, search=None):
     return excluded
 
 
+def get_student_lifecycle_timeline(student, user):
+    """
+    Retrieves chronological lifecycle timeline for a student profile combining
+    enrollments and StudentLifecycleEvent records.
+    """
+    from apps.students.models import StudentLifecycleEvent, Enrollment
+    user_roles = get_user_role_codes(user)
+    can_view = user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR, RoleCode.TEACHER, RoleCode.PARENT])
+    if not can_view:
+        return []
+
+    events = list(
+        StudentLifecycleEvent.objects.filter(student=student)
+        .select_related('actor', 'source_section__grade_level', 'target_section__grade_level')
+        .order_by('-effective_date', '-created_at')
+    )
+    return events
+
+
+def get_lifecycle_audit_queryset(user, student_id=None, actor_id=None, action_type=None, date_from=None, date_to=None, search_student=None):
+    """
+    Returns filterable append-only audit trail queryset for StudentLifecycleEvent records.
+    Authorized for Admin, Head Teacher, and Registrar.
+    """
+    from apps.students.models import StudentLifecycleEvent
+    from django.db.models import Q
+    user_roles = get_user_role_codes(user)
+    if not (user.is_superuser or any(r in user_roles for r in [RoleCode.ADMIN, RoleCode.HEAD_TEACHER, RoleCode.REGISTRAR])):
+        return StudentLifecycleEvent.objects.none()
+
+    qs = StudentLifecycleEvent.objects.select_related(
+        'student', 'actor', 'source_section__grade_level', 'target_section__grade_level'
+    )
+
+    if student_id:
+        qs = qs.filter(student_id=student_id)
+    if actor_id:
+        qs = qs.filter(actor_id=actor_id)
+    if action_type:
+        qs = qs.filter(action_type=action_type)
+    if date_from:
+        qs = qs.filter(effective_date__gte=date_from)
+    if date_to:
+        qs = qs.filter(effective_date__lte=date_to)
+    if search_student:
+        q = search_student.strip()
+        qs = qs.filter(
+            Q(student__first_name__icontains=q) |
+            Q(student__last_name__icontains=q) |
+            Q(student__admission_number__icontains=q)
+        )
+
+    return qs.order_by('-effective_date', '-created_at')
+
+
+def get_enrollment_summary_report_data(academic_year_id=None):
+    """
+    Computes class capacity utilization and enrollment counts grouped by
+    academic year, grade level, and section.
+    """
+    from apps.academics.models import AcademicYear, Section
+    from apps.students.models import Enrollment, EnrollmentStatus
+    from django.db.models import Count
+
+    if academic_year_id:
+        year = AcademicYear.objects.filter(id=academic_year_id).first()
+    else:
+        year = AcademicYear.objects.filter(is_current=True).first() or AcademicYear.objects.order_by('-start_date').first()
+
+    if not year:
+        return {'year': None, 'sections': [], 'total_enrolled': 0, 'total_capacity': 0, 'utilization_pct': 0}
+
+    sections = Section.objects.filter(
+        academic_year=year,
+        is_active=True
+    ).select_related('grade_level').order_by('grade_level__order', 'name')
+
+    # Pre-aggregate active counts to avoid N+1 queries
+    counts = dict(
+        Enrollment.objects.filter(
+            academic_year=year,
+            status=EnrollmentStatus.ENROLLED
+        ).values('section_id').annotate(count=Count('id')).values_list('section_id', 'count')
+    )
+
+    rows = []
+    total_enrolled = 0
+    total_capacity = 0
+
+    for sec in sections:
+        enrolled = counts.get(sec.id, 0)
+        cap = sec.capacity or 35
+        avail = max(0, cap - enrolled)
+        pct = round((enrolled / cap) * 100, 1) if cap > 0 else 0
+        total_enrolled += enrolled
+        total_capacity += cap
+
+        rows.append({
+            'section': sec,
+            'grade_name': sec.grade_level.name,
+            'section_name': sec.name,
+            'capacity': cap,
+            'enrolled_count': enrolled,
+            'available_seats': avail,
+            'utilization_pct': pct,
+            'is_over_capacity': enrolled > cap,
+            'is_full': enrolled >= cap,
+        })
+
+    utilization_pct = round((total_enrolled / total_capacity) * 100, 1) if total_capacity > 0 else 0
+
+    return {
+        'year': year,
+        'sections': rows,
+        'total_enrolled': total_enrolled,
+        'total_capacity': total_capacity,
+        'utilization_pct': utilization_pct,
+    }
+
+
+def get_withdrawals_and_transfers_report_data(academic_year_id=None, date_from=None, date_to=None):
+    """
+    Computes report dataset for all student withdrawals and transfers out.
+    """
+    from apps.academics.models import AcademicYear
+    from apps.students.models import StudentLifecycleEvent, LifecycleActionType
+
+    qs = StudentLifecycleEvent.objects.filter(
+        action_type__in=[LifecycleActionType.WITHDRAW, LifecycleActionType.TRANSFER_OUT]
+    ).select_related('student', 'actor', 'source_section__grade_level', 'source_enrollment__academic_year')
+
+    if academic_year_id:
+        qs = qs.filter(source_enrollment__academic_year_id=academic_year_id)
+    if date_from:
+        qs = qs.filter(effective_date__gte=date_from)
+    if date_to:
+        qs = qs.filter(effective_date__lte=date_to)
+
+    return qs.order_by('-effective_date', '-created_at')
+
+
+def get_promotion_outcome_report_data(academic_year_id=None, outcome=None):
+    """
+    Computes promotion outcome report data aggregating promotion runs and items.
+    Returns summary metrics and detailed item records.
+    """
+    from apps.academics.models import AcademicYear
+    from apps.students.models import PromotionRun, PromotionRunItem
+
+    runs_qs = PromotionRun.objects.filter(is_rolled_back=False).select_related(
+        'source_year', 'target_year', 'executed_by'
+    )
+    if academic_year_id:
+        runs_qs = runs_qs.filter(source_year_id=academic_year_id)
+
+    runs = list(runs_qs.order_by('-executed_at'))
+
+    total_promoted = sum(r.promoted_count for r in runs)
+    total_repeated = sum(r.repeated_count for r in runs)
+    total_graduated = sum(r.graduated_count for r in runs)
+    total_withdrawn = sum(r.withdrawn_count for r in runs)
+    total_processed = total_promoted + total_repeated + total_graduated + total_withdrawn
+
+    run_ids = [r.id for r in runs]
+    items_qs = PromotionRunItem.objects.filter(
+        run_id__in=run_ids
+    ).select_related(
+        'student',
+        'run__source_year',
+        'run__target_year',
+        'source_enrollment__section__grade_level',
+        'target_enrollment__section__grade_level'
+    )
+    if outcome:
+        items_qs = items_qs.filter(outcome=outcome)
+
+    items = list(items_qs.order_by('student__last_name', 'student__first_name', 'student__admission_number'))
+
+    return {
+        'runs': runs,
+        'items': items,
+        'total_promoted': total_promoted,
+        'total_repeated': total_repeated,
+        'total_graduated': total_graduated,
+        'total_withdrawn': total_withdrawn,
+        'total_processed': total_processed,
+    }
+
+
+

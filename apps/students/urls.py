@@ -8,6 +8,7 @@ from .views import (
     UploadStudentPhotoView
 )
 from . import promotion_views
+from . import lifecycle_views
 
 app_name = 'students'
 
@@ -34,6 +35,14 @@ urlpatterns = [
     path('promotion/runs/<uuid:run_id>/export-csv/', promotion_views.promotion_run_export_csv_view, name='promotion_run_export_csv'),
     path('promotion/runs/<uuid:run_id>/set-current/', promotion_views.promotion_run_set_current_view, name='promotion_run_set_current'),
     path('promotion/runs/<uuid:run_id>/rollback/', promotion_views.promotion_run_rollback_view, name='promotion_run_rollback'),
+
+    # Student Lifecycle & Governance Routes (Stage 6)
+    path('audit/', lifecycle_views.StudentAuditLogView.as_view(), name='audit_log'),
+    path('audit/export-csv/', lifecycle_views.ExportStudentAuditCSVView.as_view(), name='export_audit_csv'),
+    path('reports/', lifecycle_views.LifecycleReportsHubView.as_view(), name='reports_hub'),
+    path('reports/export-csv/', lifecycle_views.ExportLifecycleReportCSVView.as_view(), name='export_reports_csv'),
+    path('reports/export-pdf/', lifecycle_views.ExportLifecycleReportPDFView.as_view(), name='export_reports_pdf'),
+    path('<uuid:pk>/lifecycle-action/', lifecycle_views.StudentLifecycleActionView.as_view(), name='lifecycle_action'),
 
     path('<uuid:pk>/', StudentProfileView.as_view(), name='profile'),
     path('<uuid:pk>/status/', StudentStatusUpdateView.as_view(), name='update_status'),
