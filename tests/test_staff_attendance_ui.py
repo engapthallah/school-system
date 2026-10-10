@@ -13,7 +13,7 @@ from apps.attendance.models import (
     StaffAttendanceStatus,
     SessionStatus,
 )
-from apps.staff.models import StaffMember, Position, PositionCategory, StaffStatus
+from apps.staff.models import StaffMember, Position, StaffCategory, StaffStatus
 from apps.timetable.models import TeachingDay
 
 
@@ -68,7 +68,8 @@ def ui_setup(db):
         is_active=True
     )
 
-    pos = Position.objects.create(title='Teacher UI', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher UI', category=cat_teach)
 
     for day in range(7):
         TeachingDay.objects.update_or_create(

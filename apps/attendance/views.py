@@ -14,14 +14,15 @@ from django.views.generic import TemplateView
 from apps.accounts.models import AuthEvent
 from apps.accounts.permissions import RoleCode, user_has_permission, user_has_any_role
 from apps.accounts.services import record_auth_event
-from apps.core.clock import get_today
+from apps.core import clock
+get_today = lambda: clock.get_today()
 from apps.core.services import record_audit_event
 from apps.academics.models import AcademicYear, Section, Shift
 from apps.staff.models import ClassTeacherAssignment, SubjectTeacherAssignment, StaffMember
 from apps.students.models import Student, Enrollment
 from apps.attendance.models import (
     AttendanceStatus, SessionStatus, SchoolClosure,
-    AttendanceSession, AttendanceRecord, AttendanceCorrection
+    AttendanceSession, AttendanceRecord
 )
 from apps.attendance.selectors import (
     validate_attendance_date,

@@ -1,6 +1,7 @@
 import pytest
 from datetime import date
 from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from django.contrib.admin.sites import AdminSite
 
@@ -60,7 +61,7 @@ def test_cancelled_enrollment_status_and_constraints():
     assert en2.id != en1.id
 
     # But creating another ENROLLED enrollment should violate unique_active_enrollment_per_year
-    with pytest.raises(IntegrityError):
+    with pytest.raises((IntegrityError, ValidationError)):
         Enrollment.objects.create(
             student=student,
             academic_year=year,

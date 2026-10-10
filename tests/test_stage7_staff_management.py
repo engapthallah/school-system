@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.staff.models import (
-    StaffCategory, Position, PositionCategory, StaffMember, StaffStatus,
+    StaffCategory, Position, StaffMember, StaffStatus,
     SeparationReason, ClassTeacherAssignment, SubjectTeacherAssignment,
     StaffShiftAssignment, StaffDocument
 )
@@ -545,3 +545,24 @@ def test_directory_query_efficiency(client, django_assert_num_queries, stage7_se
     with django_assert_num_queries(18):
         res = client.get(reverse('staff:directory'))
         assert res.status_code == 200
+
+
+@pytest.mark.django_db
+def test_profile_query_efficiency(client, django_assert_num_queries, stage7_setup):
+    """
+    Profile page query count assertion (Amendment 4b):
+    Loads profile with tabs in a bounded, strictly bounded query count.
+    """
+    env = stage7_setup
+    client.force_login(env['admin_user'])
+
+    teacher, _ = create_staff_member({
+        'first_name': 'Profile', 'last_name': 'Test', 'gender': 'MALE',
+        'phone_number': '+252618991199', 'position_id': env['pos_teacher'].id,
+        'hire_date': date(2026, 1, 1), 'shifts': [env['morning_shift'].id],
+    }, actor=env['admin_user'])
+
+    with django_assert_num_queries(21):
+        res = client.get(reverse('staff:profile', args=[teacher.pk]))
+        assert res.status_code == 200
+

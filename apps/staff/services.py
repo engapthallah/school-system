@@ -335,7 +335,8 @@ def update_staff_member(staff, data, actor, request=None):
 
     # Phone normalization
     if 'phone_number' in data and data['phone_number']:
-        norm_phone = normalize_phone_number(data['phone_number'])
+        default_region = getattr(settings, 'DEFAULT_PHONE_REGION', 'SO')
+        norm_phone = normalize_phone_number(data['phone_number'], default_region=default_region)
         if staff.phone_number != norm_phone:
             changes['phone_number'] = {'old': staff.phone_number, 'new': norm_phone}
             staff.phone_number = norm_phone
@@ -698,6 +699,8 @@ def archive_staff_member(staff, actor, reason, request=None):
         raise ValidationError("Staff member has a login account and cannot be archived.")
     if staff.class_teacher_assignments.exists() or staff.subject_teacher_assignments.exists():
         raise ValidationError("Staff member has teaching assignments and cannot be archived.")
+    if staff.attendance_records.exists():
+        raise ValidationError("Staff member has attendance record(s) exist and cannot be archived.")
 
     staff.status = StaffStatus.TERMINATED
     staff.separation_reason = SeparationReason.TERMINATED
@@ -838,25 +841,25 @@ def assign_subject_teacher(section, subject, staff, actor, start_date=None, requ
     if not locked_staff.position or locked_staff.position.category.code != 'TEACHING':
         raise ValidationError(f"Staff member {locked_staff.full_name} is not in a TEACHING position.")
 
-    # (a) Teacher is qualified for the subject
-    if not locked_staff.specialisations.filter(id=subject.id).exists():
-        raise ValidationError(f"Teacher {locked_staff.full_name} is not qualified/specialised in {subject.name}.")
-
-    # (b) Teacher is assigned to section's shift
-    staff_shift_ids = set(locked_staff.shifts.values_list('id', flat=True))
-    staff_shift_ids.update(locked_staff.shift_assignments.filter(is_active=True).values_list('shift_id', flat=True))
-    if locked_sec.shift_id not in staff_shift_ids:
-        raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
-
     if not locked_sec.is_active:
         raise ValidationError(f"Section {locked_sec.name} is not active.")
 
     if not locked_sec.academic_year.is_active:
         raise ValidationError(f"Academic year {locked_sec.academic_year.name} is archived.")
 
-    # Subject must be taught in that section's grade level (GradeLevelSubject)
+    # (1) Subject must be taught in that section's grade level (GradeLevelSubject)
     if not GradeLevelSubject.objects.filter(grade_level=locked_sec.grade_level, subject=subject).exists():
         raise ValidationError(f"Subject '{subject.name}' is not taught in {locked_sec.grade_level.name}.")
+
+    # (2) Teacher is qualified for the subject (if specialisations are defined)
+    if locked_staff.specialisations.exists() and not locked_staff.specialisations.filter(id=subject.id).exists():
+        raise ValidationError(f"Teacher {locked_staff.full_name} is not qualified/specialised in {subject.name}.")
+
+    # (3) Teacher is assigned to section's shift
+    staff_shift_ids = set(locked_staff.shifts.values_list('id', flat=True))
+    staff_shift_ids.update(locked_staff.shift_assignments.filter(is_active=True).values_list('shift_id', flat=True))
+    if locked_sec.shift_id not in staff_shift_ids:
+        raise ValidationError(f"Staff member {locked_staff.full_name} does not work the {locked_sec.shift.name} shift.")
 
     start = start_date or date.today()
     old_sta = SubjectTeacherAssignment.objects.filter(section=locked_sec, subject=subject, is_active=True).first()

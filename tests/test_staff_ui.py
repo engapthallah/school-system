@@ -5,7 +5,7 @@ from apps.accounts.models import RoleCode, AuthEvent
 from apps.accounts.services import create_user_account
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
 from apps.staff.models import (
-    Position, PositionCategory, StaffMember, StaffStatus,
+    Position, StaffCategory, StaffMember, StaffStatus,
     ClassTeacherAssignment, SubjectTeacherAssignment
 )
 from apps.staff.services import create_staff_member, assign_class_teacher
@@ -27,11 +27,13 @@ def ui_setup(db, create_roles):
     math = Subject.objects.create(name="Math", code="MATH1")
     GradeLevelSubject.objects.create(grade_level=grade, subject=math)
 
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_supp, _ = StaffCategory.objects.get_or_create(code='SUPPORT', defaults={'name': 'Support'})
     pos_teacher = Position.objects.create(
-        title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER, order=1
+        title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER, order=1
     )
     pos_guard = Position.objects.create(
-        title="Guard", category=PositionCategory.SUPPORT, default_role_code=None, order=2
+        title="Guard", category=cat_supp, default_role_code=None, order=2
     )
 
     admin = create_user_account(

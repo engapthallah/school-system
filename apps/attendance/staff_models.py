@@ -26,7 +26,10 @@ class StaffAttendanceSession(BaseModel):
     )
     status = models.CharField(
         max_length=20,
-        choices=SessionStatus.choices,
+        choices=[
+            (SessionStatus.OPEN, 'Open'),
+            (SessionStatus.SUBMITTED, 'Submitted'),
+        ],
         default=SessionStatus.OPEN,
         db_index=True
     )

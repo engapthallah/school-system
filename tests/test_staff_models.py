@@ -6,7 +6,7 @@ from django.contrib.admin.sites import AdminSite
 from django.db import IntegrityError, transaction
 
 from apps.staff.models import (
-    Position, PositionCategory, StaffCounter, StaffMember, StaffStatus,
+    Position, StaffCategory, StaffCounter, StaffMember, StaffStatus,
     ClassTeacherAssignment, SubjectTeacherAssignment, StaffStatusChange
 )
 from apps.staff.admin import (
@@ -27,15 +27,15 @@ def test_setup_initial_staff_data_idempotent():
     assert Position.objects.count() == 9
 
     ht = Position.objects.get(title='Head Teacher')
-    assert ht.category == PositionCategory.ADMINISTRATIVE
+    assert ht.category.code == 'ADMINISTRATIVE'
     assert ht.default_role_code == RoleCode.HEAD_TEACHER
 
     teacher = Position.objects.get(title='Teacher')
-    assert teacher.category == PositionCategory.TEACHING
+    assert teacher.category.code == 'TEACHING'
     assert teacher.default_role_code == RoleCode.TEACHER
 
     driver = Position.objects.get(title='Driver')
-    assert driver.category == PositionCategory.SUPPORT
+    assert driver.category.code == 'SUPPORT'
     assert driver.default_role_code is None
 
     # Test edits never overwritten
@@ -54,7 +54,8 @@ def test_setup_initial_staff_data_idempotent():
 
 @pytest.mark.django_db
 def test_position_default_role_cannot_be_admin():
-    pos = Position(title="Super Chief", category=PositionCategory.ADMINISTRATIVE, default_role_code=RoleCode.ADMIN)
+    admin_cat, _ = StaffCategory.objects.get_or_create(code='ADMINISTRATIVE', defaults={'name': 'Administrative'})
+    pos = Position(title="Super Chief", category=admin_cat, default_role_code=RoleCode.ADMIN)
     with pytest.raises(ValidationError, match="Position default role cannot be ADMIN"):
         pos.clean()
 
@@ -72,7 +73,8 @@ def test_staff_counter_atomic_sequence():
 
 @pytest.mark.django_db
 def test_staff_member_constraints():
-    pos = Position.objects.create(title="Math Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    teach_cat, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Math Teacher", category=teach_cat, default_role_code=RoleCode.TEACHER)
     user = User.objects.create_user(phone_number='+252618000001', password='Password123!', first_name='John', last_name='Doe')
 
     staff1 = StaffMember.objects.create(
@@ -87,7 +89,7 @@ def test_staff_member_constraints():
     )
     assert staff1.pk is not None
     assert staff1.full_name == "John Doe"
-    assert staff1.category == PositionCategory.TEACHING
+    assert staff1.category.code == "TEACHING"
 
     # Duplicate staff_number raises IntegrityError
     with pytest.raises(IntegrityError):
@@ -119,7 +121,8 @@ def test_staff_member_constraints():
 
 @pytest.mark.django_db
 def test_staff_assignments_partial_unique_constraints():
-    pos = Position.objects.create(title="Class Master", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    teach_cat, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Class Master", category=teach_cat, default_role_code=RoleCode.TEACHER)
     staff1 = StaffMember.objects.create(
         staff_number="STF-2026-0010", first_name="T1", last_name="Teacher", gender="MALE",
         phone_number="+252618000010", position=pos, hire_date=date(2026, 1, 1)

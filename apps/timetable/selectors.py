@@ -5,7 +5,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.academics.models import AcademicYear, Shift, Section, GradeLevelSubject, GradeLevel, Subject
-from apps.staff.models import SubjectTeacherAssignment, StaffMember, StaffStatus, PositionCategory
+from apps.staff.models import SubjectTeacherAssignment, StaffMember, StaffStatus
 from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
 
 

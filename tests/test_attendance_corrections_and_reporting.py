@@ -29,7 +29,7 @@ from apps.attendance.services import (
     correct_record,
 )
 from apps.core.models import AuditEvent
-from apps.staff.models import StaffMember, Position, PositionCategory, ClassTeacherAssignment, SubjectTeacherAssignment
+from apps.staff.models import StaffMember, Position, StaffCategory, ClassTeacherAssignment, SubjectTeacherAssignment
 from apps.students.models import Student, Enrollment, StudentStatus, PromotionRun, PromotionRunItem, PromotionOutcome, EnrollmentStatus
 from apps.students.services import can_rollback_promotion, get_registered_profile_tabs
 from apps.timetable.models import TeachingDay
@@ -58,7 +58,8 @@ def reporting_setup(db):
     parent_user = User.objects.create_user(phone_number='+252615200005', password='Password123!', first_name='Parent', last_name='User')
     parent_user.roles.add(parent_role)
 
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach, default_role_code=RoleCode.TEACHER)
     staff_ct = StaffMember.objects.create(
         staff_number='STF-2026-0021',
         first_name='Class',
@@ -342,6 +343,8 @@ def test_cross_app_registries_and_blockers(reporting_setup):
         promoted_count=1
     )
     src_enr = Enrollment.objects.get(student=s1, section=section)
+    src_enr.status = EnrollmentStatus.COMPLETED
+    src_enr.save()
     tgt_enr = Enrollment.objects.create(student=s1, section=target_sec, academic_year=target_year, start_date=datetime.date(2027, 9, 1))
     PromotionRunItem.objects.create(
         run=promo_run,

@@ -20,7 +20,6 @@ from apps.attendance.models import (
 from apps.staff.models import (
     StaffMember,
     StaffStatus,
-    PositionCategory,
     ClassTeacherAssignment,
     SubjectTeacherAssignment,
 )
@@ -148,24 +147,24 @@ def check_e_timetable_entry_structure_invalid() -> List[str]:
 def check_f_teacher_assignments_invalid() -> List[str]:
     """Check f: Active ClassTeacherAssignment or SubjectTeacherAssignment rows whose staff is not ACTIVE, not TEACHING, or does not work section shift."""
     offending = []
-    class_assigns = ClassTeacherAssignment.objects.filter(is_active=True).select_related('staff__position', 'section__shift').prefetch_related('staff__shifts')
+    class_assigns = ClassTeacherAssignment.objects.filter(is_active=True).select_related('staff__position__category', 'section__shift').prefetch_related('staff__shifts')
     for ca in class_assigns:
         staff = ca.staff
         section = ca.section
-        category = (staff.position.category.code if hasattr(staff.position.category, 'code') else staff.position.category) if staff.position and staff.position.category else None
+        category_code = staff.position.category.code if staff.position and staff.position.category else None
         staff_shifts = set(staff.shifts.values_list('id', flat=True))
 
-        if staff.status != StaffStatus.ACTIVE or category != PositionCategory.TEACHING or section.shift_id not in staff_shifts:
+        if staff.status != StaffStatus.ACTIVE or category_code != 'TEACHING' or section.shift_id not in staff_shifts:
             offending.append(f"class_assignment:{ca.id}")
 
-    subj_assigns = SubjectTeacherAssignment.objects.filter(is_active=True).select_related('staff__position', 'section__shift').prefetch_related('staff__shifts')
+    subj_assigns = SubjectTeacherAssignment.objects.filter(is_active=True).select_related('staff__position__category', 'section__shift').prefetch_related('staff__shifts')
     for sa in subj_assigns:
         staff = sa.staff
         section = sa.section
-        category = (staff.position.category.code if hasattr(staff.position.category, 'code') else staff.position.category) if staff.position and staff.position.category else None
+        category_code = staff.position.category.code if staff.position and staff.position.category else None
         staff_shifts = set(staff.shifts.values_list('id', flat=True))
 
-        if staff.status != StaffStatus.ACTIVE or category != PositionCategory.TEACHING or section.shift_id not in staff_shifts:
+        if staff.status != StaffStatus.ACTIVE or category_code != 'TEACHING' or section.shift_id not in staff_shifts:
             offending.append(f"subject_assignment:{sa.id}")
 
     return offending

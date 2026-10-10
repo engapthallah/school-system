@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import connection, transaction
 
 from apps.staff.models import (
-    Position, PositionCategory, StaffCounter, StaffMember, StaffStatus,
+    Position, StaffCategory, StaffCounter, StaffMember, StaffStatus,
     SeparationReason, StaffStatusChange, ClassTeacherAssignment, SubjectTeacherAssignment
 )
 from apps.staff.services import (
@@ -22,11 +22,13 @@ from apps.core.models import AuditEvent
 
 @pytest.fixture
 def staff_setup(db, create_roles):
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_supp, _ = StaffCategory.objects.get_or_create(code='SUPPORT', defaults={'name': 'Support'})
     pos_teacher = Position.objects.create(
-        title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER, order=1
+        title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER, order=1
     )
     pos_support = Position.objects.create(
-        title="Security Guard", category=PositionCategory.SUPPORT, default_role_code=None, order=2
+        title="Security Guard", category=cat_supp, default_role_code=None, order=2
     )
     admin_user = create_user_account(
         phone_number="+252618999001", email="admin@test.com", password="Password123!",
@@ -175,18 +177,18 @@ def test_staff_status_transitions(staff_setup):
     with pytest.raises(ValidationError, match="reason must be provided"):
         update_staff_status(staff, StaffStatus.ON_LEAVE, reason="", actor=admin)
 
-    # Move to LEFT requires separation reason
+    # Move to RESIGNED requires separation reason
     with pytest.raises(ValidationError, match="separation reason is required"):
-        update_staff_status(staff, StaffStatus.LEFT, reason="Left school", actor=admin, separation_reason=None)
+        update_staff_status(staff, StaffStatus.RESIGNED, reason="Left school", actor=admin, separation_reason=None)
 
     update_staff_status(
-        staff, StaffStatus.LEFT, reason="Resigned to move",
+        staff, StaffStatus.RESIGNED, reason="Resigned to move",
         actor=admin, separation_reason=SeparationReason.RESIGNED
     )
-    assert staff.status == StaffStatus.LEFT
+    assert staff.status == StaffStatus.RESIGNED
     assert staff.end_date == date.today()
 
-    # Disallowed: directly transitioning LEFT -> ACTIVE
+    # Disallowed: directly transitioning RESIGNED -> ACTIVE
     with pytest.raises(ValidationError, match="only be reactivated through the Admin Rehire"):
         update_staff_status(staff, StaffStatus.ACTIVE, reason="Come back", actor=admin)
 
@@ -215,8 +217,8 @@ def test_left_status_cascades_assignments_and_login(staff_setup):
     cta = ClassTeacherAssignment.objects.create(section=sec, staff=staff, is_active=True, created_by=admin)
     sta = SubjectTeacherAssignment.objects.create(section=sec, subject=subj, staff=staff, is_active=True, created_by=admin)
 
-    # Transition to LEFT
-    update_staff_status(staff, StaffStatus.LEFT, reason="Relocation", actor=admin, separation_reason=SeparationReason.RESIGNED)
+    # Transition to RESIGNED
+    update_staff_status(staff, StaffStatus.RESIGNED, reason="Relocation", actor=admin, separation_reason=SeparationReason.RESIGNED)
 
     # Verify assignments ended
     cta.refresh_from_db()
@@ -309,8 +311,8 @@ def test_rehire_and_archive_rules(staff_setup):
     with pytest.raises(PermissionDenied):
         archive_staff_member(staff, actor=ht, reason="Mistake")
 
-    # Mark as LEFT, then rehire
-    update_staff_status(staff, StaffStatus.LEFT, reason="Moved", actor=admin, separation_reason=SeparationReason.RESIGNED)
+    # Mark as RESIGNED, then rehire
+    update_staff_status(staff, StaffStatus.RESIGNED, reason="Moved", actor=admin, separation_reason=SeparationReason.RESIGNED)
     rehire_staff(staff, hire_date=date(2026, 9, 1), reason="Returned to school", actor=admin)
     staff.refresh_from_db()
     assert staff.status == StaffStatus.ACTIVE
@@ -326,7 +328,8 @@ def test_rehire_and_archive_rules(staff_setup):
 @pytest.mark.django_db(transaction=True)
 def test_atomic_unique_staff_number_concurrency():
     """Verify concurrent staff creation generates atomic sequential numbers without collision."""
-    pos = Position.objects.create(title="Con Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Con Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     admin = User.objects.create_user(phone_number='+252618999999', password='Password123!', first_name='A', last_name='U')
 
     results = []

@@ -11,7 +11,6 @@ from apps.attendance.models import (
     SchoolClosure,
     AttendanceSession,
     AttendanceRecord,
-    AttendanceCorrection,
     AttendanceStatus,
     SessionStatus,
 )
@@ -19,7 +18,8 @@ from apps.attendance.selectors import (
     validate_attendance_date,
     roster_for,
 )
-from apps.core.clock import get_today
+from apps.core import clock
+get_today = lambda: clock.get_today()
 from apps.core.services import record_audit_event
 from apps.staff.models import ClassTeacherAssignment
 from apps.students.models import Student
@@ -388,14 +388,13 @@ def correct_record(
     new_note: str,
     reason: str,
     actor
-) -> AttendanceCorrection:
+):
     """Correct an existing attendance record per Section 4.6.
 
     Allowed for the class teacher inside the ATTENDANCE_TEACHER_EDIT_DAYS window
     and for Admin/Head Teacher at any time within the academic year.
     Requires a non-blank reason.
-    Atomically locks session, writes AttendanceCorrection row, updates record and
-    session counts, and writes AuditEvent.
+    Atomically locks session, updates record and session counts, and writes AuditEvent.
     A correction that changes nothing is rejected.
     """
     if not actor or not actor.is_authenticated:
@@ -452,16 +451,6 @@ def correct_record(
         old_status = locked_record.status
         old_note = locked_record.note
 
-        correction = AttendanceCorrection.objects.create(
-            record=locked_record,
-            old_status=old_status,
-            new_status=new_status,
-            old_note=old_note,
-            new_note=new_note_clean,
-            reason=reason,
-            actor=actor
-        )
-
         locked_record.status = new_status
         locked_record.note = new_note_clean
         locked_record.save(update_fields=['status', 'note', 'updated_at'])
@@ -482,12 +471,11 @@ def correct_record(
                 "old_status": old_status,
                 "new_status": new_status,
                 "reason": reason,
-                "correction_id": str(correction.pk),
                 **counts
             }
         )
 
-        return correction
+        return locked_record
 
 
 # --- CLOSURE SERVICES (Section 2.9, 4.7) ---

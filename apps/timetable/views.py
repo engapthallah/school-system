@@ -16,7 +16,7 @@ from apps.accounts.services import record_auth_event
 from apps.accounts.models import AuthEvent
 from apps.core.services import record_audit_event
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
-from apps.staff.models import StaffMember, StaffStatus, PositionCategory, ClassTeacherAssignment, SubjectTeacherAssignment
+from apps.staff.models import StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
 from apps.staff.selectors import get_staff_member_by_user
 from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
 from apps.timetable.services import (

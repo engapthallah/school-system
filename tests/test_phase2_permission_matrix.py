@@ -19,7 +19,7 @@ from apps.attendance.models import (
 from apps.staff.models import (
     StaffMember,
     Position,
-    PositionCategory,
+    StaffCategory,
     StaffStatus,
     ClassTeacherAssignment,
     SubjectTeacherAssignment,
@@ -82,8 +82,10 @@ def matrix_env(db):
     subject = Subject.objects.create(name='Math Matrix', code='MATH_MAT')
     GradeLevelSubject.objects.get_or_create(grade_level=gl, subject=subject)
 
-    pos_teach = Position.objects.create(title='Teacher Position', category=PositionCategory.TEACHING)
-    pos_admin = Position.objects.create(title='Accountant Position', category=PositionCategory.ADMINISTRATIVE)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_admin, _ = StaffCategory.objects.get_or_create(code='ADMINISTRATIVE', defaults={'name': 'Administrative'})
+    pos_teach = Position.objects.create(title='Teacher Position', category=cat_teach)
+    pos_admin = Position.objects.create(title='Accountant Position', category=cat_admin)
 
     # Staff record for Assigned Teacher
     staff_assigned = StaffMember.objects.create(
@@ -253,6 +255,21 @@ def matrix_env(db):
         is_active=True
     )
 
+    from django.core.files.base import ContentFile
+    from apps.core.storage import PrivateFileSystemStorage
+    from apps.staff.models import StaffDocument
+    storage = PrivateFileSystemStorage()
+    file_path = storage.save('staff_documents/test.pdf', ContentFile(b'%PDF-1.4 sample content'))
+    staff_doc = StaffDocument.objects.create(
+        staff=staff_assigned,
+        document_type='CONTRACT',
+        original_filename='test_contract.pdf',
+        file_path=file_path,
+        file_size=30,
+        uploaded_by=admin_user,
+        is_archived=False
+    )
+
     return {
         'admin_user': admin_user,
         'ht_user': ht_user,
@@ -271,6 +288,7 @@ def matrix_env(db):
         'staff_unassigned': staff_unassigned,
         'staff_linked': staff_linked,
         'staff_to_deactivate': staff_to_deactivate,
+        'staff_doc': staff_doc,
         'class_assign': class_assign,
         'subj_assign': subj_assign,
         'period': period,
@@ -538,6 +556,110 @@ MATRIX_SPEC = [
             'REGISTRAR': 302, 'ACCOUNTANT': 302, 'PARENT': 302, 'LINKED_STAFF_NON_STAFF': 302
         }
     },
+    {
+        'url_name': 'staff:reinstate',
+        'method': 'POST',
+        'kwargs': lambda env: {'pk': env['staff_to_deactivate'].id},
+        'post_data': lambda env: {'reason': 'Reinstating staff member', 'hire_date': '2026-01-01'},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 302, 'HEAD_TEACHER': 302,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:upload_document',
+        'method': 'POST',
+        'kwargs': lambda env: {'pk': env['staff_assigned'].id},
+        'post_data': lambda env: {'document_type': 'CONTRACT'},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 302, 'HEAD_TEACHER': 302,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:archive_document',
+        'method': 'POST',
+        'kwargs': lambda env: {'staff_pk': env['staff_assigned'].id, 'doc_pk': env['staff_doc'].id},
+        'post_data': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 302, 'HEAD_TEACHER': 302,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:serve_document',
+        'method': 'GET',
+        'kwargs': lambda env: {'staff_pk': env['staff_assigned'].id, 'doc_pk': env['staff_doc'].id},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 403,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:link_account',
+        'method': 'POST',
+        'kwargs': lambda env: {'pk': env['staff_unassigned'].id},
+        'post_data': lambda env: {'user_id': str(env['parent_user'].id)},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 302, 'HEAD_TEACHER': 302,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:reports',
+        'method': 'GET',
+        'kwargs': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 200,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:export_distribution_csv',
+        'method': 'GET',
+        'kwargs': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 200,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:export_workload_csv',
+        'method': 'GET',
+        'kwargs': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 200,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:export_unassigned_sections_csv',
+        'method': 'GET',
+        'kwargs': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 200,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
+    {
+        'url_name': 'staff:export_unassigned_csv',
+        'method': 'GET',
+        'kwargs': lambda env: {},
+        'expected': {
+            'ANONYMOUS': 302, 'ADMIN': 200, 'HEAD_TEACHER': 200,
+            'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
+            'REGISTRAR': 403, 'ACCOUNTANT': 403, 'PARENT': 403, 'LINKED_STAFF_NON_STAFF': 403
+        }
+    },
 
     # --- Timetable App ---
     {
@@ -678,7 +800,7 @@ MATRIX_SPEC = [
         'url_name': 'timetable:section_copy',
         'method': 'POST',
         'kwargs': lambda env: {'pk': env['section'].id},
-        'post_data': lambda env: {'source_section_id': str(env['section'].id)},
+        'post_data': lambda env: {'source_year_id': str(env['ay'].id), 'confirm': 'true'},
         'expected': {
             'ANONYMOUS': 403, 'ADMIN': 302, 'HEAD_TEACHER': 302,
             'ASSIGNED_TEACHER': 403, 'UNASSIGNED_TEACHER': 403,
@@ -1133,6 +1255,12 @@ def test_matrix_role_permissions(entry, matrix_env):
         if matrix_env['staff_to_deactivate'].user:
             matrix_env['staff_to_deactivate'].user.is_active = True
             matrix_env['staff_to_deactivate'].user.save(update_fields=['is_active'])
+        matrix_env['staff_to_deactivate'].status = StaffStatus.TERMINATED
+        matrix_env['staff_to_deactivate'].save(update_fields=['status'])
+        matrix_env['staff_doc'].is_archived = False
+        matrix_env['staff_doc'].save(update_fields=['is_archived'])
+        matrix_env['staff_unassigned'].user = matrix_env['unassigned_teacher_user']
+        matrix_env['staff_unassigned'].save(update_fields=['user'])
 
         client = Client()
         if user:

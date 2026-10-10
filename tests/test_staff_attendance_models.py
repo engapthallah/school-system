@@ -19,7 +19,7 @@ from apps.attendance.models import (
     StaffAttendanceStatus,
     SessionStatus,
 )
-from apps.staff.models import StaffMember, Position, PositionCategory
+from apps.staff.models import StaffMember, Position, StaffCategory
 
 
 @pytest.fixture
@@ -31,9 +31,10 @@ def staff_setup(db):
         last_name='User'
     )
     shift = Shift.objects.create(name='Morning Shift', code='MORN', start_time='07:30', end_time='12:30')
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
     position = Position.objects.create(
         title='Primary Teacher',
-        category=PositionCategory.TEACHING
+        category=cat_teach
     )
     staff1 = StaffMember.objects.create(
         user=None,

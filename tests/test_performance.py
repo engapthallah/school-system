@@ -9,7 +9,7 @@ from django.db import connection
 from apps.accounts.models import Role, User
 from apps.accounts.permissions import RoleCode
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
 from apps.staff.services import assign_subject_teacher
 from apps.staff.selectors import get_teacher_workload
 from apps.students.models import Student, StudentStatus, Enrollment, EnrollmentStatus
@@ -46,15 +46,17 @@ def perf_setup(db, create_roles):
     shift_m = Shift.objects.create(name="Morning Shift", code="M_PERF", order=1, is_active=True)
     shift_a = Shift.objects.create(name="Afternoon Shift", code="A_PERF", order=2, is_active=True)
 
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_supp, _ = StaffCategory.objects.get_or_create(code='SUPPORT', defaults={'name': 'Support'})
     pos_t = Position.objects.create(
         title="Perf Teacher",
-        category=PositionCategory.TEACHING,
+        category=cat_teach,
         default_role_code=RoleCode.TEACHER,
         order=1
     )
     pos_s = Position.objects.create(
         title="Perf Guard",
-        category=PositionCategory.SUPPORT,
+        category=cat_supp,
         default_role_code=None,
         order=2
     )

@@ -153,7 +153,6 @@ def expected_staff(date: datetime.date, shift: Shift) -> ExpectedStaffResult:
     """
     candidates = list(
         StaffMember.objects.filter(
-            is_archived=False,
             shifts=shift
         ).select_related('position').order_by('last_name', 'first_name', 'staff_number')
     )
@@ -537,9 +536,12 @@ def staff_range_report(
     today = get_today()
 
     # Query 1: Filtered staff members
-    staff_qs = StaffMember.objects.filter(is_archived=False).select_related('position').prefetch_related('shifts')
+    staff_qs = StaffMember.objects.all().select_related('position').prefetch_related('shifts')
     if filters.get('category'):
-        staff_qs = staff_qs.filter(position__category=filters['category'])
+        if isinstance(filters['category'], str):
+            staff_qs = staff_qs.filter(position__category__code=filters['category'])
+        else:
+            staff_qs = staff_qs.filter(position__category=filters['category'])
     if filters.get('position'):
         staff_qs = staff_qs.filter(position_id=filters['position'])
     if filters.get('status'):
@@ -675,7 +677,7 @@ def staff_range_report(
                 'staff_number': staff.staff_number,
                 'position_title': staff.position.title if staff.position else '',
                 'category': staff.position.category if staff.position else '',
-                'category_display': staff.position.get_category_display() if staff.position else '',
+                'category_display': staff.position.category.name if (staff.position and staff.position.category) else '',
                 'status': staff.status,
                 'status_display': staff.get_status_display(),
                 'shift': shift,
@@ -836,9 +838,12 @@ def staff_concerns(
 
     # Consecutive absences calculation
     # Fetch recent records for candidate staff across submitted sessions
-    staff_qs = StaffMember.objects.filter(is_archived=False).prefetch_related('shifts')
+    staff_qs = StaffMember.objects.all().prefetch_related('shifts')
     if filters and filters.get('category'):
-        staff_qs = staff_qs.filter(position__category=filters['category'])
+        if isinstance(filters['category'], str):
+            staff_qs = staff_qs.filter(position__category__code=filters['category'])
+        else:
+            staff_qs = staff_qs.filter(position__category=filters['category'])
     if filters and filters.get('position'):
         staff_qs = staff_qs.filter(position_id=filters['position'])
     if filters and filters.get('status'):

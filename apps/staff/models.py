@@ -27,14 +27,6 @@ class StaffCategory(BaseModel):
     def __str__(self):
         return self.name
 
-    def __eq__(self, other):
-        if isinstance(other, (str, PositionCategory)):
-            return self.code == str(other)
-        return super().__eq__(other)
-
-    def __hash__(self):
-        return super().__hash__()
-
 
 class PositionCategory(models.TextChoices):
     TEACHING = 'TEACHING', 'Teaching'
@@ -57,43 +49,12 @@ class StaffStatus(models.TextChoices):
     TERMINATED = 'TERMINATED', 'Terminated'
 
 
-# Deprecated alias for backwards compatibility
-StaffStatus.LEFT = StaffStatus.RESIGNED
-
 
 class SeparationReason(models.TextChoices):
     RESIGNED = 'RESIGNED', 'Resigned'
     TERMINATED = 'TERMINATED', 'Terminated'
     RETIRED = 'RETIRED', 'Retired'
     CONTRACT_ENDED = 'CONTRACT_ENDED', 'Contract Ended'
-
-
-class PositionQuerySet(models.QuerySet):
-    def filter(self, *args, **kwargs):
-        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
-            code = str(kwargs['category']).upper()
-            cat = StaffCategory.objects.filter(code=code).first()
-            if not cat:
-                cat, _ = StaffCategory.objects.get_or_create(
-                    code=code,
-                    defaults={'name': code.capitalize(), 'order': 1}
-                )
-            kwargs['category'] = cat
-        return super().filter(*args, **kwargs)
-
-
-class PositionManager(models.Manager.from_queryset(PositionQuerySet)):
-    def create(self, **kwargs):
-        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
-            code = str(kwargs['category']).upper()
-            cat = StaffCategory.objects.filter(code=code).first()
-            if not cat:
-                cat, _ = StaffCategory.objects.get_or_create(
-                    code=code,
-                    defaults={'name': code.capitalize(), 'order': 1}
-                )
-            kwargs['category'] = cat
-        return super().create(**kwargs)
 
 
 class Position(BaseModel):
@@ -111,35 +72,10 @@ class Position(BaseModel):
     is_active = models.BooleanField(default=True)
     order = models.PositiveIntegerField(default=1)
 
-    objects = PositionManager()
     history = HistoricalRecords()
 
     class Meta:
         ordering = ['order', 'title']
-
-    def __init__(self, *args, **kwargs):
-        if 'category' in kwargs and isinstance(kwargs['category'], (str, PositionCategory)):
-            code = str(kwargs['category']).upper()
-            cat = StaffCategory.objects.filter(code=code).first()
-            if not cat:
-                cat, _ = StaffCategory.objects.get_or_create(
-                    code=code,
-                    defaults={'name': code.capitalize(), 'order': 1}
-                )
-            kwargs['category'] = cat
-        super().__init__(*args, **kwargs)
-
-    def __setattr__(self, name, value):
-        if name == 'category' and isinstance(value, (str, PositionCategory)):
-            code = str(value).upper()
-            cat = StaffCategory.objects.filter(code=code).first()
-            if not cat:
-                cat, _ = StaffCategory.objects.get_or_create(
-                    code=code,
-                    defaults={'name': code.capitalize(), 'order': 1}
-                )
-            value = cat
-        super().__setattr__(name, value)
 
     def __str__(self):
         return self.title
@@ -361,8 +297,8 @@ class ClassTeacherAssignment(BaseModel):
             ),
         ]
         indexes = [
-            models.Index(fields=['section', 'staff', 'is_active']),
-            models.Index(fields=['staff', 'academic_year', 'shift', 'is_active']),
+            models.Index(fields=['section', 'staff', 'is_active'], name='staff_class_section_adc810_idx'),
+            models.Index(fields=['staff', 'academic_year', 'shift', 'is_active'], name='staff_class_staff_i_ea82ca_idx'),
         ]
 
     def __str__(self):
@@ -374,7 +310,10 @@ class ClassTeacherAssignment(BaseModel):
                 self.academic_year = self.section.academic_year
             if not self.shift_id:
                 self.shift = self.section.shift
+            if self._state.adding and self.section.academic_year and self.start_date == date.today():
+                self.start_date = self.section.academic_year.start_date
         super().save(*args, **kwargs)
+
 
 
 class SubjectTeacherAssignment(BaseModel):
@@ -399,7 +338,7 @@ class SubjectTeacherAssignment(BaseModel):
             ),
         ]
         indexes = [
-            models.Index(fields=['section', 'staff', 'is_active']),
+            models.Index(fields=['section', 'staff', 'is_active'], name='staff_subje_section_049c95_idx'),
         ]
 
     def __str__(self):

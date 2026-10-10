@@ -15,8 +15,10 @@ class AttendanceStatus(models.TextChoices):
 
 
 class SessionStatus(models.TextChoices):
-    OPEN = 'OPEN', 'Open'
+    DRAFT = 'DRAFT', 'Draft'
     SUBMITTED = 'SUBMITTED', 'Submitted'
+    LOCKED = 'LOCKED', 'Locked'
+    OPEN = 'OPEN', 'Open'
 
 
 class SchoolClosure(BaseModel):
@@ -65,10 +67,24 @@ class AttendanceSession(BaseModel):
         related_name='attendance_sessions'
     )
     date = models.DateField(db_index=True)
+    shift = models.ForeignKey(
+        'academics.Shift',
+        on_delete=models.PROTECT,
+        related_name='attendance_sessions'
+    )
+    academic_year = models.ForeignKey(
+        'academics.AcademicYear',
+        on_delete=models.PROTECT,
+        related_name='attendance_sessions'
+    )
     status = models.CharField(
         max_length=20,
-        choices=SessionStatus.choices,
-        default=SessionStatus.OPEN,
+        choices=[
+            (SessionStatus.DRAFT, 'Draft'),
+            (SessionStatus.SUBMITTED, 'Submitted'),
+            (SessionStatus.LOCKED, 'Locked'),
+        ],
+        default=SessionStatus.DRAFT,
         db_index=True
     )
     opened_by = models.ForeignKey(
@@ -84,6 +100,7 @@ class AttendanceSession(BaseModel):
         related_name='taken_attendance_sessions'
     )
     on_behalf = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True, default='')
     submitted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -92,6 +109,7 @@ class AttendanceSession(BaseModel):
         related_name='submitted_attendance_sessions'
     )
     submitted_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
 
     # Denormalized counters maintained inside transactions for fast reporting
     roster_count = models.PositiveIntegerField(default=0)
@@ -112,6 +130,7 @@ class AttendanceSession(BaseModel):
             models.Index(fields=['date'], name='att_session_date_idx'),
             models.Index(fields=['section', 'date'], name='att_session_sec_date_idx'),
             models.Index(fields=['status', 'date'], name='att_session_status_date_idx'),
+            models.Index(fields=['academic_year', 'shift', 'date'], name='att_session_yr_shf_dt_idx'),
         ]
 
     def __str__(self):
@@ -136,6 +155,7 @@ class AttendanceRecord(BaseModel):
         default=AttendanceStatus.PRESENT,
         db_index=True
     )
+    arrival_time = models.TimeField(null=True, blank=True)
     note = models.TextField(blank=True, default='')
     marked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -159,43 +179,6 @@ class AttendanceRecord(BaseModel):
 
     def __str__(self):
         return f"{self.student} - {self.session.date}: {self.status}"
-
-
-class AttendanceCorrection(models.Model):
-    """Append-only audit trail for corrections made to attendance records after submission."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    record = models.ForeignKey(
-        AttendanceRecord,
-        on_delete=models.PROTECT,
-        related_name='corrections'
-    )
-    old_status = models.CharField(max_length=20, choices=AttendanceStatus.choices)
-    new_status = models.CharField(max_length=20, choices=AttendanceStatus.choices)
-    old_note = models.TextField(blank=True, default='')
-    new_note = models.TextField(blank=True, default='')
-    reason = models.TextField()
-    actor = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name='attendance_corrections'
-    )
-    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-
-    class Meta:
-        ordering = ['-created_at']
-        verbose_name = 'Attendance Correction'
-        verbose_name_plural = 'Attendance Corrections'
-
-    def __str__(self):
-        return f"Correction on {self.record} by {self.actor}: {self.old_status} -> {self.new_status}"
-
-    def save(self, *args, **kwargs):
-        if self.pk and AttendanceCorrection.objects.filter(pk=self.pk).exists():
-            raise PermissionError("AttendanceCorrection records are append-only and cannot be updated.")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise PermissionError("AttendanceCorrection records are append-only and cannot be deleted.")
 
 
 # Import staff attendance models so Django registers them

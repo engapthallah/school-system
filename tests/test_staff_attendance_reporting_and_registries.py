@@ -28,7 +28,7 @@ from apps.attendance.staff_selectors import (
     my_attendance,
     compute_minutes_late,
 )
-from apps.staff.models import StaffMember, Position, PositionCategory, StaffStatus
+from apps.staff.models import StaffMember, Position, StaffCategory, StaffStatus
 from apps.staff.services import (
     archive_staff_member,
     get_registered_staff_profile_tabs,
@@ -73,8 +73,10 @@ def base_setup(db):
         is_active=True
     )
 
-    pos_teach = Position.objects.create(title='Math Teacher Rep', category=PositionCategory.TEACHING)
-    pos_admin = Position.objects.create(title='Clerk Rep', category=PositionCategory.ADMINISTRATIVE)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_admin, _ = StaffCategory.objects.get_or_create(code='ADMINISTRATIVE', defaults={'name': 'Administrative'})
+    pos_teach = Position.objects.create(title='Math Teacher Rep', category=cat_teach)
+    pos_admin = Position.objects.create(title='Clerk Rep', category=cat_admin)
 
     # Teaching days: Mon (0) through Thu (3)
     for day in range(7):

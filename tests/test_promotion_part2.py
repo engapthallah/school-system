@@ -146,7 +146,7 @@ def test_compute_eligibility_all_exclusion_reasons(promotion_setup):
     )
     Enrollment.objects.create(
         student=s_already_target, academic_year=y2, section=sec_y2,
-        status=EnrollmentStatus.ENROLLED, start_date=date(2025, 9, 1)
+        status=EnrollmentStatus.COMPLETED, start_date=date(2025, 9, 1)
     )
 
     # 10. Student with CANCELLED enrollment in target year is still ELIGIBLE

@@ -17,7 +17,7 @@ from apps.accounts.services import record_auth_event
 from apps.core.clock import get_today
 from apps.core.services import record_audit_event
 from apps.academics.models import Shift
-from apps.staff.models import StaffMember, Position, PositionCategory, StaffStatus
+from apps.staff.models import StaffMember, Position, StaffCategory, StaffStatus
 from apps.attendance.models import (
     StaffAttendanceSession,
     StaffAttendanceRecord,
@@ -416,7 +416,7 @@ class StaffRangeReportView(StaffAttendancePermissionMixin, TemplateView):
             'today': today,
             'filters': filters,
             'report_rows': report_rows,
-            'categories': PositionCategory.choices,
+            'categories': list(StaffCategory.objects.filter(is_active=True).values_list('code', 'name')),
             'positions': Position.objects.all().order_by('title'),
             'shifts': Shift.objects.filter(is_active=True).order_by('name'),
             'statuses': StaffStatus.choices,
@@ -517,7 +517,7 @@ class StaffConcernsView(StaffAttendancePermissionMixin, TemplateView):
             'consecutive_absences': concerns_data['consecutive_absences'],
             'low_rate': concerns_data['low_rate'],
             'frequent_lateness': concerns_data['frequent_lateness'],
-            'categories': PositionCategory.choices,
+            'categories': list(StaffCategory.objects.filter(is_active=True).values_list('code', 'name')),
             'positions': Position.objects.all().order_by('title'),
             'statuses': StaffStatus.choices,
             'can_export': user_has_permission(self.request.user, 'staff_attendance.export'),

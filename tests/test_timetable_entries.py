@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.db import connection, transaction
 
 from apps.academics.models import AcademicYear, GradeLevel, Section, Subject, Shift, GradeLevelSubject
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
 from apps.accounts.models import User, Role
 from apps.accounts.permissions import RoleCode
 from apps.core.models import AuditEvent
@@ -69,7 +69,8 @@ def timetable_setup(db):
     SubjectWeeklyLoad.objects.create(grade_level=grade1, subject=math, periods_per_week=2)
     SubjectWeeklyLoad.objects.create(grade_level=grade1, subject=english, periods_per_week=3)
 
-    pos = Position.objects.create(title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     
     t1 = StaffMember.objects.create(
         staff_number="STF-0101",
@@ -182,8 +183,8 @@ def test_place_entry_success_and_rules(timetable_setup):
     with pytest.raises(ValidationError, match="No active subject teacher assigned"):
         place_entry(section=sec_1a, weekday=0, period=p_m2, subject=subj_no_teacher, actor=user)
 
-    # 8. Refused for LEFT teacher
-    t1.status = StaffStatus.LEFT
+    # 8. Refused for RESIGNED teacher
+    t1.status = StaffStatus.RESIGNED
     t1.save()
     with pytest.raises(ValidationError, match="has left and cannot be scheduled"):
         place_entry(section=sec_1a, weekday=0, period=p_m2, subject=math, actor=user)

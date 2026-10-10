@@ -7,7 +7,7 @@ from apps.accounts.models import RoleCode, AuthEvent
 from apps.accounts.services import create_user_account
 from apps.core.models import AuditEvent
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
 from apps.staff.services import create_staff_member, assign_class_teacher, assign_subject_teacher
 from apps.timetable.models import TeachingDay, Period, PeriodKind, TimetableEntry
 from apps.timetable.services import place_entry
@@ -49,8 +49,9 @@ def timetable_ui_setup(db, create_roles):
     p1 = Period.objects.create(shift=shift_m, name="P1", order=1, start_time=time(7, 30), end_time=time(8, 15), kind=PeriodKind.LESSON)
     p2 = Period.objects.create(shift=shift_m, name="P2", order=2, start_time=time(8, 15), end_time=time(9, 0), kind=PeriodKind.LESSON)
 
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
     pos_teacher = Position.objects.create(
-        title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER, order=1
+        title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER, order=1
     )
 
     admin = create_user_account(

@@ -24,7 +24,7 @@ from apps.attendance.services import (
     deactivate_closure,
 )
 from apps.core.models import AuditEvent
-from apps.staff.models import StaffMember, Position, PositionCategory, ClassTeacherAssignment
+from apps.staff.models import StaffMember, Position, StaffCategory, ClassTeacherAssignment
 from apps.students.models import Student, Enrollment, StudentStatus
 
 
@@ -49,7 +49,8 @@ def base_setup(db):
     reg_user.roles.add(reg_role)
 
     # Teaching position and staff member
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach, default_role_code=RoleCode.TEACHER)
     ct_staff = StaffMember.objects.create(
         staff_number='STF-2026-0001',
         first_name='Class',

@@ -366,7 +366,7 @@ class Command(BaseCommand):
         from apps.accounts.models import Role, User
         from apps.accounts.permissions import RoleCode
         from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
-        from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
+        from apps.staff.models import Position, StaffMember, StaffStatus, ClassTeacherAssignment, SubjectTeacherAssignment
         from apps.staff.services import create_staff_member, assign_class_teacher, assign_subject_teacher
 
         self.stdout.write(self.style.SUCCESS("Starting Staff Demo Data Seeding (~60 staff, assignments)..."))
@@ -457,7 +457,7 @@ class Command(BaseCommand):
         pos_driver = Position.objects.get(title='Driver')
 
         # Check existing staff
-        existing_staff_count = StaffMember.objects.filter(is_archived=False).count()
+        existing_staff_count = StaffMember.objects.count()
         if existing_staff_count >= 50:
             self.stdout.write(f" - Found {existing_staff_count} existing staff members. Skipping staff creation.")
         else:
@@ -556,7 +556,7 @@ class Command(BaseCommand):
         # 7. Create Assignments across demo sections
         self.stdout.write(" - Assigning Class Teachers and Subject Teachers across sections...")
         all_teachers = list(StaffMember.objects.filter(
-            position__category=PositionCategory.TEACHING,
+            position__category__code='TEACHING',
             status=StaffStatus.ACTIVE
         ).prefetch_related('shifts', 'specialisations'))
 
@@ -603,9 +603,9 @@ class Command(BaseCommand):
                         assign_subject_teacher(sec, subj, t, actor=admin_user, start_date=current_year.start_date)
                         assigned_st += 1
 
-        total_staff = StaffMember.objects.filter(is_archived=False).count()
-        total_teachers = StaffMember.objects.filter(position__category=PositionCategory.TEACHING, is_archived=False).count()
-        total_logins = StaffMember.objects.filter(user__isnull=False, is_archived=False).count()
+        total_staff = StaffMember.objects.count()
+        total_teachers = StaffMember.objects.filter(position__category__code='TEACHING').count()
+        total_logins = StaffMember.objects.filter(user__isnull=False).count()
         active_ct = ClassTeacherAssignment.objects.filter(is_active=True).count()
         active_st = SubjectTeacherAssignment.objects.filter(is_active=True).count()
 
@@ -620,7 +620,7 @@ class Command(BaseCommand):
     def seed_timetable_demo(self):
         from datetime import time
         from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
-        from apps.staff.models import StaffMember, PositionCategory, SubjectTeacherAssignment
+        from apps.staff.models import StaffMember, SubjectTeacherAssignment
         from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
         from apps.timetable.services import (
             update_teaching_days, generate_period_template, set_subject_weekly_load,
@@ -631,7 +631,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Starting Timetable demo seeding..."))
 
         # 1. Ensure staff demo is present first
-        if not StaffMember.objects.filter(is_archived=False).exists() or not SubjectTeacherAssignment.objects.filter(is_active=True).exists():
+        if not StaffMember.objects.exists() or not SubjectTeacherAssignment.objects.filter(is_active=True).exists():
             self.stdout.write("Prerequisites missing: running staff demo seeding first...")
             self.seed_staff_demo()
 

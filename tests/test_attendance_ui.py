@@ -62,8 +62,9 @@ def test_setup(db):
     parent_user = User.objects.create_user(phone_number="+252610000007", password="password123", first_name="Parent", last_name="User")
     parent_user.roles.add(role_parent)
 
-    from apps.staff.models import PositionCategory
-    pos = Position.objects.create(title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    from apps.staff.models import StaffCategory
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     staff = StaffMember.objects.create(
         staff_number="STF-2026-0001",
         user=teacher_user,

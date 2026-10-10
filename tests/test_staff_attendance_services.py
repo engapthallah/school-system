@@ -24,7 +24,7 @@ from apps.attendance.staff_services import (
     correct_staff_record,
 )
 from apps.core.models import AuditEvent
-from apps.staff.models import StaffMember, Position, PositionCategory, StaffStatus
+from apps.staff.models import StaffMember, Position, StaffCategory, StaffStatus
 from apps.timetable.models import TeachingDay
 
 
@@ -59,7 +59,8 @@ def service_setup(db):
     unauth_user.roles.add(teacher_role)
 
     morning_shift = Shift.objects.create(name='Morning Shift', code='MORN', start_time='07:30', end_time='12:30')
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach)
 
     # 3 staff members
     staff1 = StaffMember.objects.create(

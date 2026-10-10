@@ -2,7 +2,7 @@ from django.contrib import admin
 from simple_history.admin import SimpleHistoryAdmin
 
 from .models import (
-    SchoolClosure, AttendanceSession, AttendanceRecord, AttendanceCorrection,
+    SchoolClosure, AttendanceSession, AttendanceRecord,
     StaffAttendanceSession, StaffAttendanceRecord, StaffAttendanceCorrection
 )
 
@@ -50,13 +50,6 @@ class AttendanceRecordAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     search_fields = ('student__first_name', 'student__last_name', 'student__admission_number')
     ordering = ('-marked_at',)
 
-
-@admin.register(AttendanceCorrection)
-class AttendanceCorrectionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
-    list_display = ('record', 'old_status', 'new_status', 'actor', 'created_at')
-    list_filter = ('old_status', 'new_status')
-    search_fields = ('reason', 'actor__username')
-    ordering = ('-created_at',)
 
 
 @admin.register(StaffAttendanceSession)

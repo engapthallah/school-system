@@ -21,7 +21,7 @@ from apps.attendance.models import (
 from apps.staff.models import (
     StaffMember,
     Position,
-    PositionCategory,
+    StaffCategory,
     StaffStatus,
     ClassTeacherAssignment,
     SubjectTeacherAssignment,
@@ -66,7 +66,8 @@ def integrity_base(db):
     section = Section.objects.create(name='1A', grade_level=gl, academic_year=ay, shift=shift)
     subject = Subject.objects.create(name='Math', code='MATH_INT')
 
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach)
     teacher = StaffMember.objects.create(
         staff_number='STF-INT-01',
         first_name='Ahmed',
@@ -196,7 +197,8 @@ def test_check_d_timetable_entry_staff_mismatch(integrity_base):
     user = integrity_base['admin_user']
     ay = integrity_base['ay']
 
-    pos = Position.objects.create(title='Teacher 2', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher 2', category=cat_teach)
     teacher_b = StaffMember.objects.create(
         staff_number='STF-INT-02',
         first_name='Ali',
@@ -266,7 +268,8 @@ def test_check_f_teacher_assignments_invalid(integrity_base):
     user = integrity_base['admin_user']
 
     # Inactive / suspended staff assigned
-    pos = Position.objects.create(title='Non Teaching', category=PositionCategory.ADMINISTRATIVE)
+    cat_admin, _ = StaffCategory.objects.get_or_create(code='ADMINISTRATIVE', defaults={'name': 'Administrative'})
+    pos = Position.objects.create(title='Non Teaching', category=cat_admin)
     staff_non_teaching = StaffMember.objects.create(
         staff_number='STF-INT-03',
         first_name='Admin',
@@ -291,7 +294,8 @@ def test_check_f_teacher_assignments_invalid(integrity_base):
 def test_check_g_left_staff_active_assignments_or_login(integrity_base):
     section = integrity_base['section']
     user = integrity_base['admin_user']
-    pos = Position.objects.create(title='Teacher Left', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher Left', category=cat_teach)
 
     staff_left = StaffMember.objects.create(
         staff_number='STF-INT-04',
@@ -300,7 +304,7 @@ def test_check_g_left_staff_active_assignments_or_login(integrity_base):
         phone_number='+252615000115',
         hire_date=datetime.date(2025, 1, 1),
         position=pos,
-        status=StaffStatus.LEFT
+        status=StaffStatus.RESIGNED
     )
 
     ClassTeacherAssignment.objects.create(
@@ -372,7 +376,8 @@ def test_check_i_closures_overlapping_submitted_sessions(integrity_base):
 
 
 def test_check_j_active_users_for_left_staff(integrity_base):
-    pos = Position.objects.create(title='Teacher J', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher J', category=cat_teach)
     linked_user = User.objects.create_user(
         phone_number='+252615000116',
         password='Password123!',
@@ -389,7 +394,7 @@ def test_check_j_active_users_for_left_staff(integrity_base):
         phone_number='+252615000116',
         hire_date=datetime.date(2025, 1, 1),
         position=pos,
-        status=StaffStatus.LEFT
+        status=StaffStatus.RESIGNED
     )
 
     offending = check_j_active_users_for_left_staff()

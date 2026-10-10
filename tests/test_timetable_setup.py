@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 
 from apps.academics.models import AcademicYear, GradeLevel, Section, Subject, Shift, GradeLevelSubject
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
 from apps.accounts.models import User, Role
 from apps.accounts.permissions import RoleCode
 from apps.core.models import AuditEvent
@@ -42,7 +42,8 @@ def setup_data(db):
     GradeLevelSubject.objects.create(grade_level=grade, subject=subj_math)
     GradeLevelSubject.objects.create(grade_level=grade, subject=subj_eng)
 
-    pos = Position.objects.create(title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     staff = StaffMember.objects.create(
         staff_number="STF-0002",
         first_name="Farah",

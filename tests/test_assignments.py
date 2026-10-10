@@ -7,7 +7,7 @@ from apps.accounts.models import RoleCode
 from apps.accounts.services import create_user_account
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
 from apps.staff.models import (
-    Position, PositionCategory, StaffMember, StaffStatus,
+    Position, StaffCategory, StaffMember, StaffStatus,
     ClassTeacherAssignment, SubjectTeacherAssignment
 )
 from apps.staff.services import (
@@ -73,13 +73,15 @@ def setup_academic_data(db, academic_year, shifts):
     GradeLevelSubject.objects.create(grade_level=grade, subject=math)
     GradeLevelSubject.objects.create(grade_level=grade, subject=english)
 
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    cat_supp, _ = StaffCategory.objects.get_or_create(code='SUPPORT', defaults={'name': 'Support'})
     teacher_pos, _ = Position.objects.get_or_create(
         title="Teacher",
-        defaults={'category': PositionCategory.TEACHING, 'default_role_code': RoleCode.TEACHER, 'order': 3}
+        defaults={'category': cat_teach, 'default_role_code': RoleCode.TEACHER, 'order': 3}
     )
     support_pos, _ = Position.objects.get_or_create(
         title="Cleaner",
-        defaults={'category': PositionCategory.SUPPORT, 'order': 8}
+        defaults={'category': cat_supp, 'order': 8}
     )
 
     return {

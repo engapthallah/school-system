@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 from django.test import RequestFactory
 
 from apps.academics.models import AcademicYear, GradeLevel, Section, Subject, Shift, GradeLevelSubject
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus
 from apps.accounts.models import User, Role
 from apps.accounts.permissions import RoleCode
 from apps.timetable.models import TeachingDay, Period, PeriodKind, SubjectWeeklyLoad, TimetableEntry
@@ -38,7 +38,8 @@ def base_setup(db):
     subject = Subject.objects.create(name="Math", code="MTH")
     GradeLevelSubject.objects.create(grade_level=grade, subject=subject)
 
-    pos = Position.objects.create(title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     staff = StaffMember.objects.create(
         staff_number="STF-0001",
         first_name="Ahmed",

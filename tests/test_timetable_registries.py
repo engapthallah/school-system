@@ -5,7 +5,7 @@ from django.core.management import call_command
 
 from apps.academics.models import AcademicYear, GradeLevel, Section, Subject, Shift, GradeLevelSubject
 from apps.academics.services import archive_academic_entity
-from apps.staff.models import Position, PositionCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
+from apps.staff.models import Position, StaffCategory, StaffMember, StaffStatus, SubjectTeacherAssignment
 from apps.staff.services import (
     assign_subject_teacher, update_staff_member, update_staff_status, end_assignment
 )
@@ -55,7 +55,8 @@ def reg_setup(db):
     GradeLevelSubject.objects.create(grade_level=grade, subject=math)
     GradeLevelSubject.objects.create(grade_level=grade, subject=english)
 
-    pos = Position.objects.create(title="Teacher", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title="Teacher", category=cat_teach, default_role_code=RoleCode.TEACHER)
     
     teacher1 = StaffMember.objects.create(
         staff_number="STF-0201",

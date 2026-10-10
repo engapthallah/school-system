@@ -6,7 +6,7 @@ from apps.accounts.models import RoleCode, AuthEvent
 from apps.accounts.services import create_user_account
 from apps.academics.models import AcademicYear, GradeLevel, Section, Shift, Subject, GradeLevelSubject
 from apps.staff.models import (
-    Position, PositionCategory, StaffMember, StaffStatus,
+    Position, StaffCategory, StaffMember, StaffStatus,
     ClassTeacherAssignment, SubjectTeacherAssignment
 )
 from apps.staff.services import create_staff_member, assign_class_teacher, assign_subject_teacher
@@ -41,8 +41,9 @@ def setup_scoping_env(db, create_roles):
     math = Subject.objects.create(name="Math", code="M1")
     GradeLevelSubject.objects.create(grade_level=grade, subject=math)
 
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
     teacher_pos = Position.objects.create(
-        title="Teacher Pos", category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER
+        title="Teacher Pos", category=cat_teach, default_role_code=RoleCode.TEACHER
     )
 
     admin_user = create_user_account(

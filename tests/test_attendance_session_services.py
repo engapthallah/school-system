@@ -19,7 +19,7 @@ from apps.attendance.services import (
     submit_session,
 )
 from apps.core.models import AuditEvent
-from apps.staff.models import StaffMember, Position, PositionCategory, ClassTeacherAssignment
+from apps.staff.models import StaffMember, Position, StaffCategory, ClassTeacherAssignment
 from apps.students.models import Student, Enrollment, StudentStatus
 from apps.timetable.models import TeachingDay
 
@@ -42,7 +42,8 @@ def session_setup(db):
     other_teacher = User.objects.create_user(phone_number='+252615000104', password='Password123!', first_name='Other', last_name='Teacher')
     other_teacher.roles.add(teacher_role)
 
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING, default_role_code=RoleCode.TEACHER)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach, default_role_code=RoleCode.TEACHER)
     ct_staff = StaffMember.objects.create(
         staff_number='STF-2026-0010',
         first_name='Class',

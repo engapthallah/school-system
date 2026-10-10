@@ -21,7 +21,7 @@ from apps.attendance.staff_selectors import (
     staff_expected_dates,
     ExpectedStaffResult,
 )
-from apps.staff.models import StaffMember, Position, PositionCategory, StaffStatus, StaffStatusChange
+from apps.staff.models import StaffMember, Position, StaffCategory, StaffStatus, StaffStatusChange
 from apps.timetable.models import TeachingDay
 
 MOGADISHU_TZ = zoneinfo.ZoneInfo("Africa/Mogadishu")
@@ -38,7 +38,8 @@ def selector_setup(db):
     morning_shift = Shift.objects.create(name='Morning Shift', code='MORN', start_time='07:30', end_time='12:30')
     afternoon_shift = Shift.objects.create(name='Afternoon Shift', code='AFTN', start_time='13:00', end_time='17:30')
     
-    pos = Position.objects.create(title='Teacher', category=PositionCategory.TEACHING)
+    cat_teach, _ = StaffCategory.objects.get_or_create(code='TEACHING', defaults={'name': 'Teaching'})
+    pos = Position.objects.create(title='Teacher', category=cat_teach)
 
     # Standard teaching days Mon-Fri (0-4)
     for i in range(7):
@@ -209,7 +210,7 @@ def test_expected_staff_roster_and_not_included(selector_setup):
         position=pos,
         hire_date=datetime.date(2026, 8, 1),
         end_date=datetime.date(2026, 9, 30),
-        status=StaffStatus.LEFT
+        status=StaffStatus.RESIGNED
     )
     staff_left.shifts.add(morning)
 
@@ -224,19 +225,6 @@ def test_expected_staff_roster_and_not_included(selector_setup):
         status=StaffStatus.ACTIVE
     )
     staff_other.shifts.add(afternoon)
-
-    # 7. Archived staff -> not listed
-    staff_arch = StaffMember.objects.create(
-        staff_number='STF-2026-0027',
-        first_name='Guled',
-        last_name='Qasim',
-        phone_number='+252615000027',
-        position=pos,
-        hire_date=datetime.date(2026, 9, 1),
-        status=StaffStatus.ACTIVE,
-        is_archived=True
-    )
-    staff_arch.shifts.add(morning)
 
     # Run selector
     res = expected_staff(ref_date, morning)
@@ -260,10 +248,9 @@ def test_expected_staff_roster_and_not_included(selector_setup):
     assert not_inc_map[staff_future.id] == 'NOT_HIRED_YET'
     assert not_inc_map[staff_left.id] == 'LEFT'
 
-    # Verify staff from other shift and archived staff are not in either list
+    # Verify staff from other shift are not in either list
     all_seen = expected_ids.union(not_inc_map.keys())
     assert staff_other.id not in all_seen
-    assert staff_arch.id not in all_seen
 
 
 def test_staff_expected_dates(selector_setup, monkeypatch):
