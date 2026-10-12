@@ -117,6 +117,8 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
                 section=section,
                 date=date,
                 defaults={
+                    'shift': section.shift,
+                    'academic_year': section.academic_year,
                     'status': SessionStatus.DRAFT,
                     'opened_by': actor,
                     'taken_by_staff': class_teacher_staff,

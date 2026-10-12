@@ -329,3 +329,50 @@ def test_concurrent_open_session_creates_single_session(session_setup, monkeypat
     assert results[0].pk == results[1].pk
     assert AttendanceSession.objects.filter(section=section, date=today).count() == 1
 
+
+def test_attendance_session_direct_create_auto_populates_shift_and_academic_year(session_setup):
+    """
+    Test that AttendanceSession.objects.create() directly (without passing shift and academic_year)
+    auto-populates shift and academic_year from section.
+    Also tests that passing mismatched shift or academic_year raises ValidationError.
+    """
+    section = session_setup['section']
+    admin_user = session_setup['admin_user']
+    test_date = datetime.date(2026, 10, 20)
+
+    # Direct create without shift and academic_year
+    session = AttendanceSession.objects.create(
+        section=section,
+        date=test_date,
+        opened_by=admin_user,
+        status=SessionStatus.DRAFT
+    )
+    assert session.shift_id == section.shift_id
+    assert session.academic_year_id == section.academic_year_id
+
+    # Creating with mismatched shift raises ValidationError
+    other_shift = Shift.objects.create(name='Afternoon Shift', code='AFT_TEST', start_time='13:00', end_time='17:30')
+    with pytest.raises(ValidationError, match="shift must match section shift"):
+        AttendanceSession.objects.create(
+            section=section,
+            shift=other_shift,
+            date=datetime.date(2026, 10, 21),
+            opened_by=admin_user,
+            status=SessionStatus.DRAFT
+        )
+
+    # Creating with mismatched academic_year raises ValidationError
+    other_ay = AcademicYear.objects.create(
+        name='2027-2028',
+        start_date=datetime.date(2027, 9, 1),
+        end_date=datetime.date(2028, 6, 30)
+    )
+    with pytest.raises(ValidationError, match="academic_year must match section academic_year"):
+        AttendanceSession.objects.create(
+            section=section,
+            academic_year=other_ay,
+            date=datetime.date(2026, 10, 22),
+            opened_by=admin_user,
+            status=SessionStatus.DRAFT
+        )
+

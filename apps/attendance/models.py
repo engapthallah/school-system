@@ -1,5 +1,6 @@
 import uuid
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 from simple_history.models import HistoricalRecords
@@ -143,6 +144,29 @@ class AttendanceSession(BaseModel):
 
     def __str__(self):
         return f"{self.section.name} - {self.date} ({self.status})"
+
+    def clean(self):
+        super().clean()
+        if self.section_id:
+            sec = self.section
+            if self.shift_id and self.shift_id != sec.shift_id:
+                raise ValidationError({'shift': "AttendanceSession shift must match section shift."})
+            if self.academic_year_id and self.academic_year_id != sec.academic_year_id:
+                raise ValidationError({'academic_year': "AttendanceSession academic_year must match section academic_year."})
+
+    def save(self, *args, **kwargs):
+        if self.section_id:
+            sec = self.section
+            if not self.shift_id:
+                self.shift = sec.shift
+            elif self.shift_id != sec.shift_id:
+                raise ValidationError("AttendanceSession shift must match section shift.")
+
+            if not self.academic_year_id:
+                self.academic_year = sec.academic_year
+            elif self.academic_year_id != sec.academic_year_id:
+                raise ValidationError("AttendanceSession academic_year must match section academic_year.")
+        super().save(*args, **kwargs)
 
 
 class AttendanceRecord(BaseModel):
