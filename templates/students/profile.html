@@ -297,6 +297,8 @@
           <tr>
             <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500 uppercase">Academic Year</th>
             <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500 uppercase">Section</th>
+            <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500 uppercase">Start Date</th>
+            <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500 uppercase">Last Day Attended</th>
             <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500 uppercase">Status</th>
           </tr>
         </thead>
@@ -305,6 +307,16 @@
           <tr {% if en.status == 'CANCELLED' %}class="opacity-60 bg-slate-50 dark:bg-slate-800/50"{% endif %}>
             <td class="px-4 py-2 text-sm text-slate-900 dark:text-white">{{ en.academic_year.name }}</td>
             <td class="px-4 py-2 text-sm text-slate-900 dark:text-white">{{ en.section.grade_level.name }} - {{ en.section.name }}</td>
+            <td class="px-4 py-2 text-sm text-slate-600 dark:text-slate-300">{{ en.start_date|date:"Y-m-d"|default:"-" }}</td>
+            <td class="px-4 py-2 text-sm text-slate-600 dark:text-slate-300">
+              {% if en.end_date %}
+                {{ en.end_date|date:"Y-m-d" }}
+              {% elif en.status == 'ENROLLED' %}
+                <span class="text-emerald-600 dark:text-emerald-400 font-medium text-xs">Current</span>
+              {% else %}
+                -
+              {% endif %}
+            </td>
             <td class="px-4 py-2 text-sm font-semibold">
               <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium {% if en.status == 'ENROLLED' %}bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300{% elif en.status == 'COMPLETED' %}bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300{% elif en.status == 'REPEATED' %}bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300{% elif en.status == 'CANCELLED' %}bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300 line-through{% else %}bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300{% endif %}">
                 {{ en.get_status_display }}
@@ -312,7 +324,7 @@
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="3" class="px-4 py-4 text-center text-sm text-slate-500">No enrollment history.</td></tr>
+          <tr><td colspan="5" class="px-4 py-4 text-center text-sm text-slate-500">No enrollment history.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -529,7 +541,13 @@
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Effective Date *</label>
-          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field">
+          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field"
+                 hx-get="{% url 'students:check_attendance_impact' student.id %}"
+                 hx-trigger="change, load"
+                 hx-target="#transfer-attendance-impact"
+                 hx-include="this">
+          <p class="text-[11px] text-slate-500 mt-1">First day in the new section (last day attended in current section is the prior day).</p>
+          <div id="transfer-attendance-impact" class="mt-2"></div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Transfer Reason *</label>
@@ -562,7 +580,13 @@
         <input type="hidden" name="action" value="withdraw">
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Effective Date *</label>
-          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field">
+          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field"
+                 hx-get="{% url 'students:check_attendance_impact' student.id %}"
+                 hx-trigger="change, load"
+                 hx-target="#withdraw-attendance-impact"
+                 hx-include="this">
+          <p class="text-[11px] text-slate-500 mt-1">First day the student is no longer in this class (last day attended is the prior day).</p>
+          <div id="withdraw-attendance-impact" class="mt-2"></div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Reason for Withdrawal *</label>
@@ -590,7 +614,13 @@
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Effective Date *</label>
-          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field">
+          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field"
+                 hx-get="{% url 'students:check_attendance_impact' student.id %}"
+                 hx-trigger="change, load"
+                 hx-target="#transfer-out-attendance-impact"
+                 hx-include="this">
+          <p class="text-[11px] text-slate-500 mt-1">First day the student is no longer in this class (last day attended is the prior day).</p>
+          <div id="transfer-out-attendance-impact" class="mt-2"></div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Transfer Rationale *</label>
@@ -619,7 +649,13 @@
         <input type="hidden" name="action" value="graduate">
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Effective Date *</label>
-          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field">
+          <input type="date" name="effective_date" required value="{% now 'Y-m-d' %}" class="input-field"
+                 hx-get="{% url 'students:check_attendance_impact' student.id %}"
+                 hx-trigger="change, load"
+                 hx-target="#graduate-attendance-impact"
+                 hx-include="this">
+          <p class="text-[11px] text-slate-500 mt-1">First day of graduation status (academic enrollment concludes on the prior day).</p>
+          <div id="graduate-attendance-impact" class="mt-2"></div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase mb-1">Graduation Notes / Honors</label>

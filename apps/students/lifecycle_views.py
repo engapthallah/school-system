@@ -41,6 +41,7 @@ from apps.students.lifecycle_services import (
     repeat_student,
     can_manage_student_lifecycle,
     can_view_lifecycle_audit,
+    count_attendance_records_on_or_after,
     LifecycleValidationError
 )
 from apps.students.services import sanitize_csv_cell
@@ -190,11 +191,46 @@ class StudentLifecycleActionView(LoginRequiredMixin, View):
             else:
                 messages.error(request, f"Unknown lifecycle action '{action}'.")
 
+            if effective_date and action in ['transfer_section', 'withdraw', 'transfer_out', 'graduate']:
+                overlapping = count_attendance_records_on_or_after(student, effective_date)
+                if overlapping > 0:
+                    messages.warning(
+                        request,
+                        f"Notice: {overlapping} attendance record(s) exist for {student.get_full_name()} "
+                        f"on or after {effective_date}. Existing attendance records are preserved and were not deleted."
+                    )
+
         except (ValidationError, LifecycleValidationError) as e:
             msg = e.message if hasattr(e, 'message') else str(e)
             messages.error(request, f"Action failed: {msg}")
 
         return redirect(f"/students/{student.id}/?tab=lifecycle")
+
+
+class CheckEffectiveDateAttendanceImpactView(LoginRequiredMixin, View):
+    """
+    HTMX endpoint to inspect how many attendance records exist on or after a proposed effective date.
+    Reports attendance record counts before confirming.
+    """
+    def get(self, request, pk, *args, **kwargs):
+        student = get_object_or_404(Student, id=pk)
+        date_str = request.GET.get('effective_date')
+        if not date_str:
+            return HttpResponse("")
+        try:
+            eff_date = timezone.datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            return HttpResponse("")
+
+        count = count_attendance_records_on_or_after(student, eff_date)
+        if count > 0:
+            return HttpResponse(
+                f'<div class="p-2.5 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded text-xs text-amber-800 dark:text-amber-200">'
+                f'⚠️ <strong>Notice:</strong> {count} attendance record(s) exist on or after {eff_date}. '
+                f'Existing attendance records are preserved and will NOT be deleted or altered.'
+                f'</div>'
+            )
+        return HttpResponse("")
 
 
 class StudentAuditLogView(LoginRequiredMixin, TemplateView):

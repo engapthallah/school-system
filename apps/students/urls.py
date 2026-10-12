@@ -43,6 +43,7 @@ urlpatterns = [
     path('reports/export-csv/', lifecycle_views.ExportLifecycleReportCSVView.as_view(), name='export_reports_csv'),
     path('reports/export-pdf/', lifecycle_views.ExportLifecycleReportPDFView.as_view(), name='export_reports_pdf'),
     path('<uuid:pk>/lifecycle-action/', lifecycle_views.StudentLifecycleActionView.as_view(), name='lifecycle_action'),
+    path('<uuid:pk>/check-attendance-impact/', lifecycle_views.CheckEffectiveDateAttendanceImpactView.as_view(), name='check_attendance_impact'),
 
     path('<uuid:pk>/', StudentProfileView.as_view(), name='profile'),
     path('<uuid:pk>/status/', StudentStatusUpdateView.as_view(), name='update_status'),

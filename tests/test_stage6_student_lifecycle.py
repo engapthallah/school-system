@@ -21,8 +21,11 @@ from apps.students.lifecycle_services import (
     unsuspend_student,
     promote_student,
     repeat_student,
+    count_attendance_records_on_or_after,
     LifecycleValidationError
 )
+from apps.attendance.models import AttendanceSession, AttendanceRecord, AttendanceStatus, SessionStatus
+from apps.academics.models import Shift
 
 
 @pytest.fixture
@@ -194,11 +197,12 @@ def test_section_transfer_happy_path_and_traceability(test_setup):
     assert new_en.status == EnrollmentStatus.ENROLLED
     assert student.enrollments.filter(status=EnrollmentStatus.ENROLLED).count() == 1
 
-    # Verify old enrollment closed
+    # Verify old enrollment closed: end_date is the last day attended (prior day)
     old_en = test_setup['enrollment']
     old_en.refresh_from_db()
     assert old_en.status == EnrollmentStatus.COMPLETED
-    assert old_en.end_date == date(2026, 10, 1)
+    assert old_en.end_date == date(2026, 9, 30)
+    assert new_en.start_date == date(2026, 10, 1)
 
     # Verify lifecycle event written
     event = StudentLifecycleEvent.objects.filter(student=student, action_type=LifecycleActionType.SECTION_TRANSFER).first()
@@ -266,7 +270,7 @@ def test_withdraw_student_closes_enrollment_and_audits(test_setup):
     en = test_setup['enrollment']
     en.refresh_from_db()
     assert en.status == EnrollmentStatus.WITHDRAWN
-    assert en.end_date == date(2026, 10, 5)
+    assert en.end_date == date(2026, 10, 4)
 
     event = StudentLifecycleEvent.objects.filter(student=student, action_type=LifecycleActionType.WITHDRAW).first()
     assert event is not None
@@ -296,12 +300,13 @@ def test_graduate_student_only_at_final_level(test_setup):
         start_date=date(2026, 9, 1)
     )
 
-    graduate_student(student=student_g8, effective_date=date(2027, 6, 25), reason="Passed final exams", actor=admin)
+    graduate_student(student=student_g8, effective_date=date(2026, 10, 10), reason="Passed final exams", actor=admin)
     student_g8.refresh_from_db()
     en_g8.refresh_from_db()
 
     assert student_g8.status == StudentStatus.GRADUATED
     assert en_g8.status == EnrollmentStatus.COMPLETED
+    assert en_g8.end_date == date(2026, 10, 9)
 
 
 def test_reinstate_withdrawn_student(test_setup):
@@ -583,4 +588,164 @@ def test_reports_hub_promotion_outcome_and_exports(test_setup, client):
     pdf_promo = client.get(reverse('students:export_reports_pdf'), {'type': 'promotion_outcome'})
     assert pdf_promo.status_code == 200
     assert pdf_promo['Content-Type'] == 'application/pdf'
+
+
+def test_zero_length_enrollment_rejected(test_setup):
+    """Test effective_date <= start_date is rejected with clear message (no end_date before start_date)."""
+    student = test_setup['student']
+    admin = test_setup['admin']
+    sec_1b = test_setup['sec_1b']
+    active_en = test_setup['enrollment']
+    assert active_en.start_date == date(2026, 9, 1)
+
+    # 1. Effective date equal to start_date
+    with pytest.raises(LifecycleValidationError, match=r"Effective date \(2026-09-01\) must be strictly after enrollment start date"):
+        withdraw_student(student=student, effective_date=date(2026, 9, 1), reason="Same day withdrawal", actor=admin)
+
+    # 2. Effective date before start_date
+    with pytest.raises(LifecycleValidationError, match=r"Effective date \(2026-08-30\) must be strictly after enrollment start date"):
+        transfer_student_section(student=student, target_section=sec_1b, effective_date=date(2026, 8, 30), reason="Prior day transfer", actor=admin)
+
+
+def test_future_effective_date_rejected_for_all_closing_actions(test_setup):
+    """Test future effective dates are rejected for withdraw, transfer out, section transfer, and graduate."""
+    student = test_setup['student']
+    admin = test_setup['admin']
+    sec_1b = test_setup['sec_1b']
+    future_date = date.today() + timedelta(days=5)
+
+    # Section transfer
+    with pytest.raises(LifecycleValidationError, match=r"Future effective date .* is not allowed"):
+        transfer_student_section(student=student, target_section=sec_1b, effective_date=future_date, reason="Future transfer", actor=admin)
+
+    # Withdraw
+    with pytest.raises(LifecycleValidationError, match=r"Future effective date .* is not allowed"):
+        withdraw_student(student=student, effective_date=future_date, reason="Future withdraw", actor=admin)
+
+    # Transfer out
+    with pytest.raises(LifecycleValidationError, match=r"Future effective date .* is not allowed"):
+        transfer_out_student(student=student, destination_school="External School", effective_date=future_date, reason="Future out", actor=admin)
+
+    # Graduate
+    student_g8 = Student.objects.create(
+        first_name="Hodan", last_name="Farah",
+        date_of_birth=date(2011, 2, 20), gender="FEMALE", status=StudentStatus.ACTIVE
+    )
+    Enrollment.objects.create(
+        student=student_g8,
+        academic_year=test_setup['year'],
+        section=test_setup['sec_8a'],
+        status=EnrollmentStatus.ENROLLED,
+        start_date=date(2026, 9, 1)
+    )
+    with pytest.raises(LifecycleValidationError, match=r"Future effective date .* is not allowed"):
+        graduate_student(student=student_g8, effective_date=future_date, reason="Future grad", actor=admin)
+
+
+def test_backdated_change_preserves_attendance_and_reports_count(test_setup):
+    """
+    Test back-dated changes:
+    - Service does NOT delete or alter existing attendance records.
+    - Service/helper reports how many attendance records exist on or after effective_date.
+    - Roster handling: student present on last day attended (prior day), not present on or after effective_date.
+    """
+    student = test_setup['student']
+    admin = test_setup['admin']
+    sec_1a = test_setup['sec_1a']
+
+    shift, _ = Shift.objects.get_or_create(
+        code="MORN_LIFECYCLE",
+        defaults={'name': 'Morning Test', 'start_time': '07:30', 'end_time': '12:30'}
+    )
+    sec_1a.shift = shift
+    sec_1a.save(update_fields=['shift'])
+
+    # Create session and record on 2026-10-06
+    session_oct6 = AttendanceSession.objects.create(
+        section=sec_1a,
+        shift=shift,
+        academic_year=test_setup['year'],
+        date=date(2026, 10, 6),
+        opened_by=admin,
+        status=SessionStatus.SUBMITTED,
+        roster_count=1,
+        present_count=1
+    )
+    att_rec = AttendanceRecord.objects.create(
+        session=session_oct6,
+        student=student,
+        status=AttendanceStatus.PRESENT,
+        marked_by=admin
+    )
+
+    # Back-dated withdrawal with effective date 2026-10-05 (last attended day is 2026-10-04)
+    # The existing attendance record on 2026-10-06 is on/after effective_date.
+    overlapping_count_before = count_attendance_records_on_or_after(student, date(2026, 10, 5))
+    assert overlapping_count_before == 1
+
+    withdraw_student(
+        student=student,
+        effective_date=date(2026, 10, 5),
+        reason="Back-dated family relocation",
+        actor=admin
+    )
+
+    # 1. Existing attendance record is NOT deleted and NOT modified
+    att_rec.refresh_from_db()
+    assert att_rec.status == AttendanceStatus.PRESENT
+    assert att_rec.session_id == session_oct6.id
+
+    # 2. Lifecycle event metadata records the overlapping count
+    event = StudentLifecycleEvent.objects.filter(student=student, action_type=LifecycleActionType.WITHDRAW).first()
+    assert event is not None
+    assert event.metadata.get('attendance_records_on_or_after_effective_date') == 1
+
+    # 3. Roster handling boundary verification:
+    # end_date is effective_date - 1 day (2026-10-04)
+    en = test_setup['enrollment']
+    en.refresh_from_db()
+    assert en.end_date == date(2026, 10, 4)
+
+    # On last day attended (2026-10-04): active in roster
+    assert en.start_date <= date(2026, 10, 4)
+    assert en.end_date >= date(2026, 10, 4)
+
+    # On effective date (2026-10-05): no longer in roster
+    assert not (en.start_date <= date(2026, 10, 5) and (en.end_date is None or en.end_date >= date(2026, 10, 5)))
+
+    # On day of preserved record (2026-10-06): no longer in roster, but record preserved
+    assert not (en.start_date <= date(2026, 10, 6) and (en.end_date is None or en.end_date >= date(2026, 10, 6)))
+    assert AttendanceRecord.objects.filter(id=att_rec.id).exists()
+
+
+def test_promotion_year_boundary_and_close_date(test_setup):
+    """
+    Test promotion uses source-year close date:
+    - If promotion runs before the year ends, the source enrollment stays valid until source_year.end_date.
+    - Promoted enrollment starts at target effective date.
+    """
+    student = test_setup['student']
+    admin = test_setup['admin']
+    sec_2a = test_setup['sec_2a']
+    source_en = test_setup['enrollment']
+    source_year = test_setup['year']
+    assert source_year.end_date == date(2027, 6, 30)
+
+    # Run promotion during the year with target start date 2027-09-01
+    new_en = promote_student(
+        student=student,
+        target_section=sec_2a,
+        effective_date=date(2027, 9, 1),
+        reason="Annual progression",
+        actor=admin
+    )
+
+    source_en.refresh_from_db()
+    # Source enrollment closed with source-year close date, NOT effective_date - 1
+    assert source_en.status == EnrollmentStatus.COMPLETED
+    assert source_en.end_date == date(2027, 6, 30)
+
+    # Target enrollment begins on effective_date
+    assert new_en.start_date == date(2027, 9, 1)
+    assert new_en.status == EnrollmentStatus.ENROLLED
 

@@ -129,6 +129,20 @@ def record_lifecycle_event(
     return event
 
 
+def count_attendance_records_on_or_after(student, effective_date):
+    """
+    Returns the count of existing attendance records for this student on or after effective_date.
+    Existing attendance records are preserved and never deleted or altered.
+    """
+    if not effective_date or not student:
+        return 0
+    from apps.attendance.models import AttendanceRecord
+    return AttendanceRecord.objects.filter(
+        student=student,
+        session__date__gte=effective_date
+    ).count()
+
+
 @transaction.atomic
 def transfer_student_section(
     student, target_section, effective_date=None, reason="", actor=None,
@@ -146,13 +160,23 @@ def transfer_student_section(
     if student.status != StudentStatus.ACTIVE:
         raise LifecycleValidationError(f"Cannot transfer section for student with status '{student.get_status_display()}'. Student must be Active.")
 
+    today = timezone.localdate()
     if not effective_date:
-        effective_date = timezone.now().date()
+        effective_date = today
+
+    if effective_date > today:
+        raise LifecycleValidationError(f"Future effective date ({effective_date}) is not allowed (today is {today}).")
 
     # Find student's current active enrollment
     active_enrollment = student.enrollments.select_for_update().filter(status=EnrollmentStatus.ENROLLED).first()
     if not active_enrollment:
         raise LifecycleValidationError("Student does not have an active enrollment to transfer from.")
+
+    if effective_date <= active_enrollment.start_date:
+        raise LifecycleValidationError(
+            f"Effective date ({effective_date}) must be strictly after enrollment start date ({active_enrollment.start_date}). "
+            f"Cannot close an enrollment before or on its first day."
+        )
 
     current_section = active_enrollment.section
     if current_section.id == target_section.id:
@@ -178,9 +202,9 @@ def transfer_student_section(
         if not user_has_any_role(actor, [RoleCode.ADMIN, RoleCode.HEAD_TEACHER]):
             raise LifecycleValidationError("Only an Admin or Head Teacher can approve a section capacity override.")
 
-    # 1. Close current enrollment
+    # 1. Close current enrollment: end_date is the last day attended (effective_date - 1 day)
     active_enrollment.status = EnrollmentStatus.COMPLETED
-    active_enrollment.end_date = effective_date
+    active_enrollment.end_date = effective_date - datetime.timedelta(days=1)
     active_enrollment.reason = f"Transferred to {locked_target_section.name}: {reason}"
     active_enrollment.save(update_fields=['status', 'end_date', 'reason'])
 
@@ -212,7 +236,8 @@ def transfer_student_section(
         metadata={
             'from_section': current_section.name,
             'to_section': locked_target_section.name,
-            'grade': current_section.grade_level.name
+            'grade': current_section.grade_level.name,
+            'attendance_records_on_or_after_effective_date': count_attendance_records_on_or_after(student, effective_date),
         }
     )
 
@@ -235,16 +260,25 @@ def withdraw_student(student, effective_date=None, reason="", actor=None):
     if not reason or not str(reason).strip():
         raise LifecycleValidationError("A withdrawal reason is required.")
 
+    today = timezone.localdate()
     if not effective_date:
-        effective_date = timezone.now().date()
+        effective_date = today
+
+    if effective_date > today:
+        raise LifecycleValidationError(f"Future effective date ({effective_date}) is not allowed (today is {today}).")
 
     old_status = student.status
     active_enrollment = student.enrollments.select_for_update().filter(status=EnrollmentStatus.ENROLLED).first()
     source_sec = active_enrollment.section if active_enrollment else None
 
     if active_enrollment:
+        if effective_date <= active_enrollment.start_date:
+            raise LifecycleValidationError(
+                f"Effective date ({effective_date}) must be strictly after enrollment start date ({active_enrollment.start_date}). "
+                f"Cannot close an enrollment before or on its first day."
+            )
         active_enrollment.status = EnrollmentStatus.WITHDRAWN
-        active_enrollment.end_date = effective_date
+        active_enrollment.end_date = effective_date - datetime.timedelta(days=1)
         active_enrollment.reason = reason
         active_enrollment.save(update_fields=['status', 'end_date', 'reason'])
 
@@ -269,6 +303,9 @@ def withdraw_student(student, effective_date=None, reason="", actor=None):
         source_section=source_sec,
         old_status=old_status,
         new_status=StudentStatus.WITHDRAWN,
+        metadata={
+            'attendance_records_on_or_after_effective_date': count_attendance_records_on_or_after(student, effective_date),
+        }
     )
 
     return student
@@ -290,8 +327,12 @@ def transfer_out_student(student, destination_school="", effective_date=None, re
     if not reason or not str(reason).strip():
         raise LifecycleValidationError("A transfer-out reason is required.")
 
+    today = timezone.localdate()
     if not effective_date:
-        effective_date = timezone.now().date()
+        effective_date = today
+
+    if effective_date > today:
+        raise LifecycleValidationError(f"Future effective date ({effective_date}) is not allowed (today is {today}).")
 
     full_reason = f"Destination: {destination_school.strip()} | {reason.strip()}" if destination_school else reason.strip()
 
@@ -300,8 +341,13 @@ def transfer_out_student(student, destination_school="", effective_date=None, re
     source_sec = active_enrollment.section if active_enrollment else None
 
     if active_enrollment:
+        if effective_date <= active_enrollment.start_date:
+            raise LifecycleValidationError(
+                f"Effective date ({effective_date}) must be strictly after enrollment start date ({active_enrollment.start_date}). "
+                f"Cannot close an enrollment before or on its first day."
+            )
         active_enrollment.status = EnrollmentStatus.WITHDRAWN
-        active_enrollment.end_date = effective_date
+        active_enrollment.end_date = effective_date - datetime.timedelta(days=1)
         active_enrollment.reason = full_reason
         active_enrollment.save(update_fields=['status', 'end_date', 'reason'])
 
@@ -326,7 +372,10 @@ def transfer_out_student(student, destination_school="", effective_date=None, re
         source_section=source_sec,
         old_status=old_status,
         new_status=StudentStatus.TRANSFERRED,
-        metadata={'destination_school': destination_school}
+        metadata={
+            'destination_school': destination_school,
+            'attendance_records_on_or_after_effective_date': count_attendance_records_on_or_after(student, effective_date),
+        }
     )
 
     return student
@@ -345,12 +394,22 @@ def graduate_student(student, effective_date=None, reason="", actor=None):
     if student.status != StudentStatus.ACTIVE:
         raise LifecycleValidationError(f"Cannot graduate student with status '{student.get_status_display()}'. Must be Active.")
 
+    today = timezone.localdate()
     if not effective_date:
-        effective_date = timezone.now().date()
+        effective_date = today
+
+    if effective_date > today:
+        raise LifecycleValidationError(f"Future effective date ({effective_date}) is not allowed (today is {today}).")
 
     active_enrollment = student.enrollments.select_for_update().filter(status=EnrollmentStatus.ENROLLED).first()
     if not active_enrollment:
         raise LifecycleValidationError("Student has no active enrollment to graduate from.")
+
+    if effective_date <= active_enrollment.start_date:
+        raise LifecycleValidationError(
+            f"Effective date ({effective_date}) must be strictly after enrollment start date ({active_enrollment.start_date}). "
+            f"Cannot close an enrollment before or on its first day."
+        )
 
     grade_level = active_enrollment.section.grade_level
     if not grade_level.is_final_level:
@@ -360,7 +419,7 @@ def graduate_student(student, effective_date=None, reason="", actor=None):
 
     old_status = student.status
     active_enrollment.status = EnrollmentStatus.COMPLETED
-    active_enrollment.end_date = effective_date
+    active_enrollment.end_date = effective_date - datetime.timedelta(days=1)
     active_enrollment.reason = reason or "Graduated Grade 8"
     active_enrollment.save(update_fields=['status', 'end_date', 'reason'])
 
@@ -385,6 +444,9 @@ def graduate_student(student, effective_date=None, reason="", actor=None):
         source_section=active_enrollment.section,
         old_status=old_status,
         new_status=StudentStatus.GRADUATED,
+        metadata={
+            'attendance_records_on_or_after_effective_date': count_attendance_records_on_or_after(student, effective_date),
+        }
     )
 
     return student
@@ -615,7 +677,7 @@ def promote_student(
 
     # 1. Close active enrollment
     active_enrollment.status = EnrollmentStatus.COMPLETED
-    active_enrollment.end_date = effective_date
+    active_enrollment.end_date = active_enrollment.academic_year.end_date
     active_enrollment.reason = f"Promoted to {target_grade.name} - {locked_target.name}: {reason.strip()}"
     active_enrollment.save(update_fields=['status', 'end_date', 'reason'])
 
