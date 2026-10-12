@@ -8,7 +8,7 @@ from apps.accounts.permissions import RoleCode
 from apps.academics.models import Shift
 from apps.attendance.models import (
     SchoolClosure,
-    SessionStatus,
+    StaffSessionStatus,
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceCorrection,
@@ -126,7 +126,7 @@ def test_open_staff_session_happy_path_and_idempotency(service_setup):
     # Open session
     session = open_staff_session(date, morning, admin_user)
     assert session.id is not None
-    assert session.status == SessionStatus.OPEN
+    assert session.status == StaffSessionStatus.OPEN
     assert session.roster_count == 3
     assert session.unmarked_count == 3
     assert session.present_count == 0

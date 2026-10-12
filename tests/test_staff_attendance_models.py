@@ -17,7 +17,7 @@ from apps.attendance.models import (
     StaffAttendanceRecord,
     StaffAttendanceCorrection,
     StaffAttendanceStatus,
-    SessionStatus,
+    StaffSessionStatus,
 )
 from apps.staff.models import StaffMember, Position, StaffCategory
 
@@ -76,10 +76,10 @@ def test_staff_attendance_session_constraints(staff_setup):
         date=session_date,
         shift=shift,
         opened_by=user,
-        status=SessionStatus.OPEN
+        status=StaffSessionStatus.OPEN
     )
     assert session.id is not None
-    assert session.status == SessionStatus.OPEN
+    assert session.status == StaffSessionStatus.OPEN
 
     # Duplicate session for same (date, shift) rejected
     with pytest.raises(IntegrityError):

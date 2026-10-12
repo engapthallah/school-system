@@ -4,7 +4,7 @@ from django.db import models
 from django.utils import timezone
 
 from apps.core.models import BaseModel
-from .models import SessionStatus
+from .models import StaffSessionStatus
 
 
 class StaffAttendanceStatus(models.TextChoices):
@@ -27,10 +27,10 @@ class StaffAttendanceSession(BaseModel):
     status = models.CharField(
         max_length=20,
         choices=[
-            (SessionStatus.OPEN, 'Open'),
-            (SessionStatus.SUBMITTED, 'Submitted'),
+            (StaffSessionStatus.OPEN, 'Open'),
+            (StaffSessionStatus.SUBMITTED, 'Submitted'),
         ],
-        default=SessionStatus.OPEN,
+        default=StaffSessionStatus.OPEN,
         db_index=True
     )
     is_special_day = models.BooleanField(default=False)

@@ -22,7 +22,7 @@ from apps.attendance.models import (
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceStatus,
-    SessionStatus,
+    StaffSessionStatus,
     SchoolClosure,
 )
 from apps.attendance.staff_selectors import (
@@ -219,8 +219,8 @@ class StaffTakeAttendanceView(StaffAttendancePermissionMixin, View):
             'date': target_date,
             'records': day_data['records'],
             'not_included': expected_info.not_included,
-            'is_open': (session.status == SessionStatus.OPEN),
-            'is_submitted': (session.status == SessionStatus.SUBMITTED),
+            'is_open': (session.status == StaffSessionStatus.OPEN),
+            'is_submitted': (session.status == StaffSessionStatus.SUBMITTED),
             'can_correct': can_correct,
             'is_within_ht_window': is_within_ht_window,
             'ht_window_days': ht_window_days,
@@ -279,7 +279,7 @@ class StaffMarkHTMXView(StaffAttendancePermissionMixin, View):
             'session': session,
             'shift': shift,
             'date': target_date,
-            'is_open': (session.status == SessionStatus.OPEN),
+            'is_open': (session.status == StaffSessionStatus.OPEN),
             'status_choices': StaffAttendanceStatus.choices,
         }
         return render(request, 'attendance/staff/_take_row.html', context)

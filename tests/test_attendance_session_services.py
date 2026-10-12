@@ -133,7 +133,7 @@ def test_open_session_lifecycle_and_idempotence(session_setup, monkeypatch):
     # Class teacher opens session
     session = open_session(section, today, actor=ct_user)
     assert session.id is not None
-    assert session.status == SessionStatus.OPEN
+    assert session.status == SessionStatus.DRAFT
     assert session.roster_count == 2
     assert session.present_count == 2
     assert session.absent_count == 0

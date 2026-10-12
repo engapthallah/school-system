@@ -11,7 +11,7 @@ from apps.accounts.permissions import RoleCode
 from apps.academics.models import Shift
 from apps.attendance.models import (
     SchoolClosure,
-    SessionStatus,
+    StaffSessionStatus,
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceStatus,
@@ -380,14 +380,14 @@ def staff_day_view(session: StaffAttendanceSession, requesting_user=None) -> Dic
             'minutes_late': mins_late,
             'note': note_val,
             'is_own': is_own,
-            'can_mark': (session.status == SessionStatus.OPEN) and not is_own,
+            'can_mark': (session.status == StaffSessionStatus.OPEN) and not is_own,
         })
 
     return {
         'session': session,
         'records': items,
         'shift_start_time': shift_start_time,
-        'can_submit': (session.status == SessionStatus.OPEN),
+        'can_submit': (session.status == StaffSessionStatus.OPEN),
     }
 
 
@@ -422,7 +422,7 @@ def staff_school_day_dashboard(
         if closure:
             state = 'CLOSED'
         elif sess:
-            state = 'DRAFT' if sess.status == SessionStatus.OPEN else 'SUBMITTED'
+            state = 'DRAFT' if sess.status == StaffSessionStatus.OPEN else 'SUBMITTED'
         elif not is_teaching_day:
             state = 'NOT_WORKING_DAY'
         else:

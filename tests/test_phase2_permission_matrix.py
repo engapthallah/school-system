@@ -15,6 +15,7 @@ from apps.attendance.models import (
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceStatus,
+    StaffSessionStatus,
 )
 from apps.staff.models import (
     StaffMember,
@@ -195,9 +196,11 @@ def matrix_env(db):
 
     student_session = AttendanceSession.objects.create(
         section=section,
+        shift=section.shift,
+        academic_year=section.academic_year,
         date=datetime.date(2026, 3, 2),
         opened_by=admin_user,
-        status=SessionStatus.OPEN,
+        status=SessionStatus.DRAFT,
         roster_count=1
     )
     student_record = AttendanceRecord.objects.create(
@@ -211,7 +214,7 @@ def matrix_env(db):
         date=datetime.date(2026, 3, 2),
         shift=shift,
         opened_by=admin_user,
-        status=SessionStatus.OPEN,
+        status=StaffSessionStatus.OPEN,
         roster_count=3,
         unmarked_count=3
     )

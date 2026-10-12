@@ -30,7 +30,7 @@ def test_attendance_migration_forward_and_backward():
     executor.loader.build_graph()
 
     old_target = [('attendance', '0004_staff_append_only_triggers')]
-    new_target = [('attendance', '0007_finalize_attendance_schema')]
+    new_target = [('attendance', '0008_attendancesession_attendance_session_valid_status_check')]
 
     try:
         # 1. Migrate back to 0004
@@ -336,7 +336,7 @@ def test_attendance_migration_fails_on_unknown_status():
     executor.loader.build_graph()
 
     old_target = [('attendance', '0004_staff_append_only_triggers')]
-    new_target = [('attendance', '0007_finalize_attendance_schema')]
+    new_target = [('attendance', '0008_attendancesession_attendance_session_valid_status_check')]
 
     try:
         executor.migrate(old_target)
@@ -388,3 +388,77 @@ def test_attendance_migration_fails_on_unknown_status():
     finally:
         executor.loader.build_graph()
         executor.migrate(new_target)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_migration_0008_status_check_constraint_forward_and_backward():
+    """
+    Test 0008 status check constraint:
+    1. Forward: applies constraint enforcing status IN ('DRAFT', 'SUBMITTED', 'LOCKED').
+    2. Failing insert: inserting invalid status ('OPEN', 'INVALID') raises IntegrityError wrapped in transaction.atomic().
+    3. Backward: reverses 0008 back to 0007 cleanly.
+    4. Forward: reapplies 0008 cleanly.
+    """
+    executor = MigrationExecutor(connection)
+    executor.loader.build_graph()
+
+    target_0007 = [('attendance', '0007_finalize_attendance_schema')]
+    target_0008 = [('attendance', '0008_attendancesession_attendance_session_valid_status_check')]
+
+    try:
+        # Migrate to 0008
+        executor.migrate(target_0008)
+        apps_0008 = executor.loader.project_state(target_0008).apps
+        Section = apps_0008.get_model('academics', 'Section')
+        Shift = apps_0008.get_model('academics', 'Shift')
+        AcademicYear = apps_0008.get_model('academics', 'AcademicYear')
+        GradeLevel = apps_0008.get_model('academics', 'GradeLevel')
+        User = apps_0008.get_model('accounts', 'User')
+        AttendanceSession = apps_0008.get_model('attendance', 'AttendanceSession')
+
+        user, _ = User.objects.get_or_create(
+            phone_number='+252610000008',
+            defaults={'first_name': 'Test', 'last_name': 'User0008'}
+        )
+        shift, _ = Shift.objects.get_or_create(code='MORN_0008', defaults={'name': 'Morn 0008', 'order': 1})
+        ay, _ = AcademicYear.objects.get_or_create(
+            name='2026-2027 0008',
+            defaults={'start_date': datetime.date(2026, 1, 1), 'end_date': datetime.date(2026, 12, 31)}
+        )
+        grade, _ = GradeLevel.objects.get_or_create(short_code='G_0008', defaults={'name': 'G 0008', 'order': 1})
+        sec, _ = Section.objects.get_or_create(name='SEC_0008', defaults={'grade_level': grade, 'academic_year': ay, 'shift': shift})
+
+        # Valid status DRAFT succeeds
+        s_draft = AttendanceSession.objects.create(
+            section=sec, shift=shift, academic_year=ay,
+            date=datetime.date(2026, 8, 1), opened_by=user, status='DRAFT'
+        )
+        assert s_draft.status == 'DRAFT'
+
+        # Invalid status insert (wrapped in transaction.atomic()) MUST fail with IntegrityError
+        from django.db import IntegrityError, transaction
+        with pytest.raises(IntegrityError):
+            with transaction.atomic():
+                AttendanceSession.objects.create(
+                    section=sec, shift=shift, academic_year=ay,
+                    date=datetime.date(2026, 8, 2), opened_by=user, status='OPEN'
+                )
+
+        with pytest.raises(IntegrityError):
+            with transaction.atomic():
+                AttendanceSession.objects.create(
+                    section=sec, shift=shift, academic_year=ay,
+                    date=datetime.date(2026, 8, 3), opened_by=user, status='INVALID_STATUS'
+                )
+
+        # 3. Backward migration to 0007 removes the constraint
+        executor.loader.build_graph()
+        executor.migrate(target_0007)
+
+        # 4. Forward migration back to 0008 restores constraint
+        executor.loader.build_graph()
+        executor.migrate(target_0008)
+
+    finally:
+        executor.loader.build_graph()
+        executor.migrate(target_0008)

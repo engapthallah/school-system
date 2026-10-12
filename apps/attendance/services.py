@@ -117,7 +117,7 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
                 section=section,
                 date=date,
                 defaults={
-                    'status': SessionStatus.OPEN,
+                    'status': SessionStatus.DRAFT,
                     'opened_by': actor,
                     'taken_by_staff': class_teacher_staff,
                     'on_behalf': on_behalf,
@@ -172,14 +172,14 @@ def refresh_roster(session: AttendanceSession, actor) -> int:
     Adds records (PRESENT) for newly enrolled students; never removes existing records;
     audited with the number added.
     """
-    if session.status != SessionStatus.OPEN:
+    if session.status != SessionStatus.DRAFT:
         raise ValidationError("Cannot refresh roster for a submitted attendance session.")
 
     check_can_take_attendance(actor, session.section, session.date)
 
     with transaction.atomic():
         locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
-        if locked_session.status != SessionStatus.OPEN:
+        if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Cannot refresh roster for a submitted attendance session.")
 
         roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
@@ -232,7 +232,7 @@ def mark_student(
     EXCUSED requires a note. SUBMITTED sessions reject direct marking.
     Idempotent. Updates session counters.
     """
-    if session.status != SessionStatus.OPEN:
+    if session.status != SessionStatus.DRAFT:
         raise ValidationError("Direct marking is prohibited on submitted attendance sessions. Use corrections.")
 
     check_can_take_attendance(actor, session.section, session.date)
@@ -246,7 +246,7 @@ def mark_student(
 
     with transaction.atomic():
         locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
-        if locked_session.status != SessionStatus.OPEN:
+        if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Direct marking is prohibited on submitted attendance sessions.")
 
         record = AttendanceRecord.objects.select_for_update().filter(session=locked_session, student=student).first()
@@ -279,7 +279,7 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
 
     EXCUSED is not allowed in bulk. Updates session counters and audits.
     """
-    if session.status != SessionStatus.OPEN:
+    if session.status != SessionStatus.DRAFT:
         raise ValidationError("Cannot bulk mark a submitted attendance session.")
 
     check_can_take_attendance(actor, session.section, session.date)
@@ -292,7 +292,7 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
 
     with transaction.atomic():
         locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
-        if locked_session.status != SessionStatus.OPEN:
+        if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Cannot bulk mark a submitted attendance session.")
 
         now = timezone.now()

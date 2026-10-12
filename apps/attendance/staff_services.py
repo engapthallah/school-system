@@ -9,7 +9,7 @@ from apps.accounts.permissions import RoleCode
 from apps.academics.models import Shift
 from apps.attendance.models import (
     SchoolClosure,
-    SessionStatus,
+    StaffSessionStatus,
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceCorrection,
@@ -143,7 +143,7 @@ def open_staff_session(
             session = StaffAttendanceSession.objects.create(
                 date=date,
                 shift=shift,
-                status=SessionStatus.OPEN,
+                status=StaffSessionStatus.OPEN,
                 is_special_day=is_special,
                 special_day_reason=clean_special_reason,
                 opened_by=actor
@@ -220,7 +220,7 @@ def refresh_staff_roster(session: StaffAttendanceSession, actor, request=None) -
     """
     check_can_manage_staff_attendance(actor)
 
-    if session.status != SessionStatus.OPEN:
+    if session.status != StaffSessionStatus.OPEN:
         raise ValidationError("Only OPEN sessions can have their roster refreshed.")
 
     roster_result = expected_staff(session.date, session.shift)
@@ -291,7 +291,7 @@ def mark_staff(
     check_can_manage_staff_attendance(actor)
     check_not_self_record(actor, staff, action="mark")
 
-    if session.status != SessionStatus.OPEN:
+    if session.status != StaffSessionStatus.OPEN:
         raise ValidationError("Attendance marks cannot be changed on a submitted register.")
 
     if status not in StaffAttendanceStatus.values:
@@ -332,7 +332,7 @@ def mark_all_unmarked_present(session: StaffAttendanceSession, actor, request=No
     """
     check_can_manage_staff_attendance(actor)
 
-    if session.status != SessionStatus.OPEN:
+    if session.status != StaffSessionStatus.OPEN:
         raise ValidationError("Cannot mark records on a submitted register.")
 
     actor_staff = getattr(actor, 'staff_member', None)
@@ -380,7 +380,7 @@ def submit_staff_session(session: StaffAttendanceSession, actor, request=None) -
     with transaction.atomic():
         locked_session = StaffAttendanceSession.objects.select_for_update().get(pk=session.pk)
 
-        if locked_session.status != SessionStatus.OPEN:
+        if locked_session.status != StaffSessionStatus.OPEN:
             raise ValidationError("This register has already been submitted.")
 
         unmarked_count = StaffAttendanceRecord.objects.filter(
@@ -395,7 +395,7 @@ def submit_staff_session(session: StaffAttendanceSession, actor, request=None) -
 
         apply_staff_session_counts(locked_session)
 
-        locked_session.status = SessionStatus.SUBMITTED
+        locked_session.status = StaffSessionStatus.SUBMITTED
         locked_session.submitted_by = actor
         locked_session.submitted_at = timezone.now()
         locked_session.save(update_fields=['status', 'submitted_by', 'submitted_at', 'updated_at'])

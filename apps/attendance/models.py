@@ -18,7 +18,11 @@ class SessionStatus(models.TextChoices):
     DRAFT = 'DRAFT', 'Draft'
     SUBMITTED = 'SUBMITTED', 'Submitted'
     LOCKED = 'LOCKED', 'Locked'
+
+
+class StaffSessionStatus(models.TextChoices):
     OPEN = 'OPEN', 'Open'
+    SUBMITTED = 'SUBMITTED', 'Submitted'
 
 
 class SchoolClosure(BaseModel):
@@ -124,7 +128,11 @@ class AttendanceSession(BaseModel):
             models.UniqueConstraint(
                 fields=['section', 'date'],
                 name='unique_section_attendance_session_date'
-            )
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=['DRAFT', 'SUBMITTED', 'LOCKED']),
+                name='attendance_session_valid_status_check'
+            ),
         ]
         indexes = [
             models.Index(fields=['date'], name='att_session_date_idx'),
