@@ -446,7 +446,7 @@ def correct_staff_record(
     check_can_manage_staff_attendance(actor)
     check_not_self_record(actor, record.staff, action="correct")
 
-    if record.session.status != SessionStatus.SUBMITTED:
+    if record.session.status != StaffSessionStatus.SUBMITTED:
         raise ValidationError("Only submitted attendance registers can be corrected.")
 
     clean_reason = (reason or '').strip()

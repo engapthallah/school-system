@@ -262,7 +262,7 @@ def staff_expected_dates(
     special_sessions = set(
         StaffAttendanceSession.objects.filter(
             is_special_day=True,
-            status=SessionStatus.SUBMITTED,
+            status=StaffSessionStatus.SUBMITTED,
             date__gte=effective_start,
             date__lte=effective_end,
             shift_id__in=shift_ids
@@ -444,7 +444,7 @@ def staff_school_day_dashboard(
                 'on_leave': sess.on_leave_count,
                 'unmarked': sess.unmarked_count,
             }
-            if sess.status == SessionStatus.SUBMITTED:
+            if sess.status == StaffSessionStatus.SUBMITTED:
                 countable = sess.present_count + sess.late_count + sess.absent_count + sess.excused_count
                 rate = round(((sess.present_count + sess.late_count) / countable * 100), 1) if countable > 0 else None
 
@@ -557,7 +557,7 @@ def staff_range_report(
 
     # Query 2: Record counts aggregated in DB grouped by (staff_id, session__shift_id)
     rec_agg = StaffAttendanceRecord.objects.filter(
-        session__status=SessionStatus.SUBMITTED,
+        session__status=StaffSessionStatus.SUBMITTED,
         session__date__gte=start,
         session__date__lte=end,
         staff_id__in=staff_ids
@@ -578,7 +578,7 @@ def staff_range_report(
 
     # Query 3: Late records to sum minutes
     late_recs = StaffAttendanceRecord.objects.filter(
-        session__status=SessionStatus.SUBMITTED,
+        session__status=StaffSessionStatus.SUBMITTED,
         session__date__gte=start,
         session__date__lte=end,
         staff_id__in=staff_ids,
@@ -595,7 +595,7 @@ def staff_range_report(
 
     # Query 4: Submitted sessions in range per shift
     submitted_sessions = StaffAttendanceSession.objects.filter(
-        status=SessionStatus.SUBMITTED,
+        status=StaffSessionStatus.SUBMITTED,
         date__gte=start,
         date__lte=end
     ).values_list('shift_id', 'date', 'is_special_day')
@@ -715,7 +715,7 @@ def staff_member_attendance(
 
     qs = StaffAttendanceRecord.objects.filter(
         staff=staff,
-        session__status=SessionStatus.SUBMITTED
+        session__status=StaffSessionStatus.SUBMITTED
     ).select_related('session__shift', 'session')
 
     if start:
@@ -854,7 +854,7 @@ def staff_concerns(
 
     # Query recent submitted records for candidate staff (e.g. up to end date)
     recent_records = StaffAttendanceRecord.objects.filter(
-        session__status=SessionStatus.SUBMITTED,
+        session__status=StaffSessionStatus.SUBMITTED,
         session__date__lte=end,
         session__date__gte=start - datetime.timedelta(days=60),
         staff_id__in=staff_ids
@@ -868,7 +868,7 @@ def staff_concerns(
     # Fetch teaching weekdays and closures
     teaching_weekdays = set(TeachingDay.objects.filter(is_teaching=True).values_list('weekday', flat=True))
     closures = list(SchoolClosure.objects.filter(is_active=True, start_date__lte=end, end_date__gte=start - datetime.timedelta(days=60)))
-    special_sessions = set(StaffAttendanceSession.objects.filter(is_special_day=True, status=SessionStatus.SUBMITTED, date__lte=end).values_list('date', 'shift_id'))
+    special_sessions = set(StaffAttendanceSession.objects.filter(is_special_day=True, status=StaffSessionStatus.SUBMITTED, date__lte=end).values_list('date', 'shift_id'))
 
     consecutive_absent_list = []
 

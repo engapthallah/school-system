@@ -30,7 +30,7 @@ def test_attendance_migration_forward_and_backward():
     executor.loader.build_graph()
 
     old_target = [('attendance', '0004_staff_append_only_triggers')]
-    new_target = [('attendance', '0008_attendancesession_attendance_session_valid_status_check')]
+    new_target = [('attendance', '0009_attendancesession_version')]
 
     try:
         # 1. Migrate back to 0004
@@ -324,7 +324,7 @@ def test_attendance_migration_fails_on_section_without_shift():
 
     finally:
         executor.loader.build_graph()
-        executor.migrate(new_target)
+        executor.migrate([('attendance', '0009_attendancesession_version')])
 
 
 @pytest.mark.django_db(transaction=True)
@@ -336,7 +336,7 @@ def test_attendance_migration_fails_on_unknown_status():
     executor.loader.build_graph()
 
     old_target = [('attendance', '0004_staff_append_only_triggers')]
-    new_target = [('attendance', '0008_attendancesession_attendance_session_valid_status_check')]
+    new_target = [('attendance', '0009_attendancesession_version')]
 
     try:
         executor.migrate(old_target)
@@ -461,4 +461,4 @@ def test_migration_0008_status_check_constraint_forward_and_backward():
 
     finally:
         executor.loader.build_graph()
-        executor.migrate(target_0008)
+        executor.migrate([('attendance', '0009_attendancesession_version')])

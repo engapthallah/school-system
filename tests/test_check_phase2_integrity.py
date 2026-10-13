@@ -14,6 +14,7 @@ from apps.attendance.models import (
     AttendanceStatus,
     SessionStatus,
     SchoolClosure,
+    StaffSessionStatus,
     StaffAttendanceSession,
     StaffAttendanceRecord,
     StaffAttendanceStatus,
@@ -132,7 +133,7 @@ def test_check_a_corrupted_student_session_counts(integrity_base):
         section=section,
         date=datetime.date(2026, 3, 2),
         opened_by=user,
-        status=SessionStatus.OPEN,
+        status=SessionStatus.DRAFT,
         roster_count=10,  # Corrupted: 10 vs 0 real records
         present_count=5
     )
@@ -147,7 +148,7 @@ def test_check_b_corrupted_staff_session_counts(integrity_base):
         date=datetime.date(2026, 3, 2),
         shift=shift,
         opened_by=user,
-        status=SessionStatus.OPEN,
+        status=StaffSessionStatus.OPEN,
         roster_count=5,  # Corrupted
         present_count=2
     )
@@ -408,7 +409,7 @@ def test_command_fails_with_exit_code_1_when_problems_exist(integrity_base):
         section=section,
         date=datetime.date(2026, 3, 2),
         opened_by=user,
-        status=SessionStatus.OPEN,
+        status=SessionStatus.DRAFT,
         roster_count=999
     )
 
