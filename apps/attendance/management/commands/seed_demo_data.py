@@ -41,9 +41,42 @@ EXCUSED_REASONS = [
 class Command(BaseCommand):
     help = "Dev-only idempotent command to seed realistic demo data for attendance module."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--remove',
+            action='store_true',
+            help='Delete only demo records (DEMO- prefix, demo academic year, demo staff/students) instead of seeding.',
+        )
+
     def handle(self, *args, **options):
         if not getattr(settings, 'DEBUG', False):
             raise CommandError("seed_demo_data can only be run in development environments where DEBUG=True.")
+
+        if options.get('remove'):
+            self.stdout.write(self.style.MIGRATE_HEADING("Removing demo attendance data..."))
+            with transaction.atomic():
+                # 1. Delete AttendanceRecords and AttendanceSessions in demo year
+                demo_years = AcademicYear.objects.filter(name="2026-2027 Demo")
+                sessions_deleted, _ = AttendanceSession.objects.filter(academic_year__in=demo_years).delete()
+
+                # 2. Delete demo students and enrollments
+                students_deleted, _ = Student.objects.filter(admission_number__startswith="DEMO-ADM-").delete()
+
+                # 3. Delete demo teacher assignments & staff & users
+                demo_staff = StaffMember.objects.filter(staff_number__startswith="DEMO-STF-")
+                demo_staff.delete()
+                users_deleted, _ = User.objects.filter(phone_number__startswith="+2526190000").delete()
+
+                # 4. Delete demo sections & demo year
+                sections_deleted, _ = Section.objects.filter(academic_year__in=demo_years).delete()
+                years_deleted, _ = demo_years.delete()
+
+            self.stdout.write(self.style.SUCCESS("[OK] Successfully removed demo records:"))
+            self.stdout.write(f"  - Sessions & Records deleted: {sessions_deleted}")
+            self.stdout.write(f"  - Students deleted: {students_deleted}")
+            self.stdout.write(f"  - Staff/Users deleted: {users_deleted}")
+            self.stdout.write(f"  - Academic Years deleted: {years_deleted}")
+            return
 
         self.stdout.write(self.style.MIGRATE_HEADING("Seeding demo data for attendance module..."))
 

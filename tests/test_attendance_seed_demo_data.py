@@ -31,3 +31,8 @@ def test_seed_demo_data_runs_and_is_idempotent():
         records_count_2 = AttendanceRecord.objects.filter(session__academic_year=demo_year).count()
         assert sessions_count_1 == sessions_count_2
         assert records_count_1 == records_count_2
+
+        # Test --remove option
+        call_command("seed_demo_data", remove=True)
+        assert AttendanceSession.objects.filter(academic_year=demo_year).count() == 0
+        assert not AcademicYear.objects.filter(name="2026-2027 Demo").exists()
