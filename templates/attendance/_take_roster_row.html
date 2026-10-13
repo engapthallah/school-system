@@ -1,4 +1,4 @@
-<tr id="row-{{ record.id }}" class="border-b border-slate-700/40 hover:bg-slate-800/40 transition">
+<tr id="row-{{ record.student.id }}" class="border-b border-slate-700/40 hover:bg-slate-800/40 transition">
   <!-- Student Info -->
   <td class="px-4 py-3">
     <div class="flex items-center gap-3">
@@ -19,7 +19,7 @@
       <!-- Present Button -->
       <button type="button"
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
-              hx-target="#row-{{ record.id }}"
+              hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "PRESENT", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
@@ -31,7 +31,7 @@
       <!-- Absent Button -->
       <button type="button"
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
-              hx-target="#row-{{ record.id }}"
+              hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "ABSENT", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
@@ -43,7 +43,7 @@
       <!-- Late Button -->
       <button type="button"
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
-              hx-target="#row-{{ record.id }}"
+              hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "LATE", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
@@ -54,7 +54,7 @@
 
       <!-- Excused Button (toggles inline note form if needed) -->
       <button type="button"
-              onclick="document.getElementById('excused-drawer-{{ record.id }}').classList.toggle('hidden')"
+              onclick="document.getElementById('excused-drawer-{{ record.student.id }}').classList.toggle('hidden')"
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
                      {% if record.status == 'EXCUSED' %}bg-purple-600 text-white shadow-sm ring-2 ring-purple-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
         <span class="w-2 h-2 rounded-full {% if record.status == 'EXCUSED' %}bg-white{% else %}bg-purple-500{% endif %}"></span>
@@ -63,21 +63,21 @@
     </div>
 
     <!-- Inline Note Drawer for Excused / Medical notes -->
-    <div id="excused-drawer-{{ record.id }}" class="mt-2 {% if record.status != 'EXCUSED' and not record.note %}hidden{% endif %}">
+    <div id="excused-drawer-{{ record.student.id }}" class="mt-2 {% if record.status != 'EXCUSED' and not record.note %}hidden{% endif %}">
       <div class="flex items-center gap-2 max-w-md">
         <input type="text"
-               name="note-input-{{ record.id }}"
-               id="note-input-{{ record.id }}"
+               name="note-input-{{ record.student.id }}"
+               id="note-input-{{ record.student.id }}"
                value="{{ record.note }}"
                placeholder="Reason / Note (Required for Excused)..."
                class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500">
         <button type="button"
                 hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
-                hx-target="#row-{{ record.id }}"
+                hx-target="#row-{{ record.student.id }}"
                 hx-swap="outerHTML"
                 hx-vals='{"student_id": "{{ record.student.id }}", "status": "EXCUSED"}'
-                hx-include="#note-input-{{ record.id }}"
-                onclick="this.setAttribute('hx-vals', JSON.stringify({student_id: '{{ record.student.id }}', status: 'EXCUSED', note: document.getElementById('note-input-{{ record.id }}').value}))"
+                hx-include="#note-input-{{ record.student.id }}"
+                onclick="this.setAttribute('hx-vals', JSON.stringify({student_id: '{{ record.student.id }}', status: 'EXCUSED', note: document.getElementById('note-input-{{ record.student.id }}').value}))"
                 class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-lg transition">
           Save Excused
         </button>
@@ -103,6 +103,8 @@
       <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
         <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span> Excused
       </span>
+      {% else %}
+      <span class="text-xs text-slate-500 italic">Not recorded</span>
       {% endif %}
 
       {% if record.note and can_view_notes %}
@@ -116,7 +118,7 @@
   <td class="px-4 py-3 text-right">
     {% if can_correct and not can_edit %}
     <button type="button"
-            onclick="openCorrectionModal('{{ record.id }}', '{{ record.student.full_name|escapejs }}', '{{ record.status }}', '{{ record.note|escapejs }}')"
+            onclick="openCorrectionModal('{{ record.record_id|default:record.id }}', '{{ record.student.full_name|escapejs }}', '{{ record.status }}', '{{ record.note|escapejs }}')"
             class="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition">
       Correct
     </button>

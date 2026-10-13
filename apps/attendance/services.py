@@ -75,8 +75,9 @@ def check_can_take_attendance(actor, section: Section, date: datetime.date) -> T
 def compute_session_counts(session: AttendanceSession) -> Dict[str, int]:
     """Recomputes counts from attendance records for a session."""
     records = AttendanceRecord.objects.filter(session=session)
+    roster_items = roster_for(session.section, session.date)
     return {
-        'roster_count': records.count(),
+        'roster_count': len(roster_items),
         'present_count': records.filter(status=AttendanceStatus.PRESENT).count(),
         'absent_count': records.filter(status=AttendanceStatus.ABSENT).count(),
         'late_count': records.filter(status=AttendanceStatus.LATE).count(),
@@ -89,8 +90,8 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
 
     Validates 2.3 and 2.6.
     If session exists, returns it (idempotent).
-    Otherwise, in one transaction creates the OPEN session and bulk-creates
-    records initialized to PRESENT.
+    Otherwise, in one transaction creates the DRAFT session with zero records.
+    Records are created per-student on demand when tapped.
     Handles concurrent opens gracefully.
     """
     valid, msg = validate_attendance_date(section, date)
@@ -111,6 +112,8 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
     ).filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=date)).select_related('staff').first()
     class_teacher_staff = cta.staff if cta else None
 
+    roster_items = roster_for(section, date, requesting_user=actor)
+
     try:
         with transaction.atomic():
             session, created = AttendanceSession.objects.get_or_create(
@@ -123,7 +126,7 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
                     'opened_by': actor,
                     'taken_by_staff': class_teacher_staff,
                     'on_behalf': on_behalf,
-                    'roster_count': 0,
+                    'roster_count': len(roster_items),
                     'present_count': 0,
                     'absent_count': 0,
                     'late_count': 0,
@@ -132,23 +135,6 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
             )
             if not created:
                 return session
-
-            roster_items = roster_for(section, date, requesting_user=actor)
-            records = [
-                AttendanceRecord(
-                    session=session,
-                    student=item.student,
-                    status=AttendanceStatus.PRESENT,
-                    marked_by=actor,
-                )
-                for item in roster_items
-            ]
-            if records:
-                AttendanceRecord.objects.bulk_create(records)
-
-            session.roster_count = len(records)
-            session.present_count = len(records)
-            session.save(update_fields=['roster_count', 'present_count'])
 
             record_audit_event(
                 actor=actor,
@@ -159,7 +145,7 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
                     "section_id": str(section.pk),
                     "section_name": section.name,
                     "date": str(date),
-                    "roster_count": len(records),
+                    "roster_count": len(roster_items),
                     "on_behalf": on_behalf,
                 }
             )
@@ -169,9 +155,9 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
 
 
 def refresh_roster(session: AttendanceSession, actor) -> int:
-    """Refresh roster for an OPEN session per Section 4.2.
+    """Refresh roster count for an AttendanceSession.
 
-    Adds records (PRESENT) for newly enrolled students; never removes existing records;
+    Updates roster_count for newly enrolled students; does not create records for untapped students;
     audited with the number added.
     """
     if session.status != SessionStatus.DRAFT:
@@ -185,27 +171,13 @@ def refresh_roster(session: AttendanceSession, actor) -> int:
             raise ValidationError("Cannot refresh roster for a submitted attendance session.")
 
         roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
-        existing_student_ids = set(
-            AttendanceRecord.objects.filter(session=locked_session).values_list('student_id', flat=True)
-        )
+        old_count = locked_session.roster_count
+        new_count = len(roster_items)
+        added_count = max(0, new_count - old_count)
 
-        new_students = [item.student for item in roster_items if item.student.id not in existing_student_ids]
-        if new_students:
-            new_records = [
-                AttendanceRecord(
-                    session=locked_session,
-                    student=student,
-                    status=AttendanceStatus.PRESENT,
-                    marked_by=actor,
-                )
-                for student in new_students
-            ]
-            AttendanceRecord.objects.bulk_create(new_records)
-
-            counts = compute_session_counts(locked_session)
-            for k, v in counts.items():
-                setattr(locked_session, k, v)
-            locked_session.save(update_fields=list(counts.keys()))
+        if added_count > 0:
+            locked_session.roster_count = new_count
+            locked_session.save(update_fields=['roster_count'])
 
             record_audit_event(
                 actor=actor,
@@ -213,13 +185,12 @@ def refresh_roster(session: AttendanceSession, actor) -> int:
                 object_type="AttendanceSession",
                 object_id=str(locked_session.pk),
                 metadata={
-                    "added_count": len(new_students),
-                    "added_student_ids": [str(s.id) for s in new_students],
+                    "added_count": added_count,
                     "total_roster_count": locked_session.roster_count,
                 }
             )
 
-        return len(new_students)
+        return added_count
 
 
 def mark_student(
@@ -298,12 +269,40 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
             raise ValidationError("Cannot bulk mark a submitted attendance session.")
 
         now = timezone.now()
-        affected = AttendanceRecord.objects.filter(session=locked_session).update(
-            status=status,
-            marked_by=actor,
-            marked_at=now,
-            updated_at=now
-        )
+        roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
+
+        existing_records = {
+            r.student_id: r
+            for r in AttendanceRecord.objects.select_for_update().filter(session=locked_session)
+        }
+
+        records_to_create = []
+        records_to_update = []
+        for item in roster_items:
+            student = item.student
+            if student.id in existing_records:
+                rec = existing_records[student.id]
+                rec.status = status
+                rec.marked_by = actor
+                rec.marked_at = now
+                records_to_update.append(rec)
+            else:
+                records_to_create.append(
+                    AttendanceRecord(
+                        session=locked_session,
+                        student=student,
+                        status=status,
+                        marked_by=actor,
+                        marked_at=now
+                    )
+                )
+
+        if records_to_create:
+            AttendanceRecord.objects.bulk_create(records_to_create)
+        if records_to_update:
+            AttendanceRecord.objects.bulk_update(records_to_update, ['status', 'marked_by', 'marked_at', 'updated_at'])
+
+        affected = len(records_to_create) + len(records_to_update)
 
         counts = compute_session_counts(locked_session)
         for k, v in counts.items():

@@ -1,6 +1,7 @@
 import datetime
 import pytest
 from django.core.exceptions import ValidationError, PermissionDenied
+from django.urls import reverse
 
 from apps.accounts.models import Role, User
 from apps.accounts.permissions import RoleCode
@@ -135,15 +136,14 @@ def test_open_session_lifecycle_and_idempotence(session_setup, monkeypatch):
     assert session.id is not None
     assert session.status == SessionStatus.DRAFT
     assert session.roster_count == 2
-    assert session.present_count == 2
+    assert session.present_count == 0
     assert session.absent_count == 0
     assert session.on_behalf is False
     assert session.taken_by_staff is not None
 
-    # Check records
+    # Check records: zero records created on open; records created per-student on tap
     records = AttendanceRecord.objects.filter(session=session)
-    assert records.count() == 2
-    assert all(r.status == AttendanceStatus.PRESENT for r in records)
+    assert records.count() == 0
 
     # Check AuditEvent
     audit = AuditEvent.objects.filter(event_type="attendance.session_opened", object_id=str(session.pk)).first()
@@ -183,8 +183,9 @@ def test_refresh_roster(session_setup, monkeypatch):
 
     session.refresh_from_db()
     assert session.roster_count == 3
-    assert session.present_count == 3
-    assert AttendanceRecord.objects.filter(session=session, student=s3, status=AttendanceStatus.PRESENT).exists()
+    assert session.present_count == 0
+    # Untapped students do not have records created
+    assert not AttendanceRecord.objects.filter(session=session, student=s3).exists()
 
     audit = AuditEvent.objects.filter(event_type="attendance.roster_refreshed", object_id=str(session.pk)).first()
     assert audit is not None
@@ -205,7 +206,7 @@ def test_mark_student_and_mark_all(session_setup, monkeypatch):
     # 1. Mark student ABSENT
     mark_student(session, s1, AttendanceStatus.ABSENT, '', actor=ct_user)
     session.refresh_from_db()
-    assert session.present_count == 1
+    assert session.present_count == 0
     assert session.absent_count == 1
 
     # 2. Mark student EXCUSED without note fails
@@ -245,6 +246,7 @@ def test_submit_session_and_locking(session_setup, monkeypatch):
     monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
 
     session = open_session(section, today, actor=ct_user)
+    mark_all(session, AttendanceStatus.PRESENT, actor=ct_user)
 
     # Submit by class teacher
     submitted_session, msg = submit_session(session, actor=ct_user)
@@ -375,4 +377,144 @@ def test_attendance_session_direct_create_auto_populates_shift_and_academic_year
             opened_by=admin_user,
             status=SessionStatus.DRAFT
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_thread_first_tap_concurrent_creation(session_setup, monkeypatch):
+    """Two threads concurrently tap two different students for a session that does not yet exist.
+
+    Validates:
+    - Exactly one AttendanceSession is created.
+    - Exactly two AttendanceRecord rows are created (one for each tapped student).
+    - Untapped students have 0 records and no status defaults.
+    - Counters reflect exactly the tapped statuses.
+    """
+    import concurrent.futures
+    from django.db import connection
+
+    section = session_setup['section']
+    ct_user = session_setup['ct_user']
+    s1 = session_setup['s1']
+    s2 = session_setup['s2']
+
+    # Enroll a 3rd student who remains untapped
+    s3 = Student.objects.create(
+        first_name='Untapped',
+        last_name='Student',
+        admission_number='ADM-2026-9999',
+        date_of_birth=datetime.date(2018, 5, 5),
+        gender='FEMALE',
+        status=StudentStatus.ACTIVE
+    )
+    Enrollment.objects.create(
+        student=s3,
+        section=section,
+        academic_year=section.academic_year,
+        start_date=datetime.date(2026, 9, 1)
+    )
+
+    today = datetime.date(2026, 10, 15)
+    monkeypatch.setattr('apps.attendance.selectors.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.views.get_today', lambda: today)
+
+    # Verify session does not exist before taps
+    assert AttendanceSession.objects.filter(section=section, date=today).count() == 0
+
+    results = []
+    errors = []
+
+    def tap_student(student_id, status_val):
+        connection.close()
+        try:
+            sec = Section.objects.get(pk=section.pk)
+            stu = Student.objects.get(pk=student_id)
+            user = User.objects.get(pk=ct_user.pk)
+            # Simulate the first-tap flow: get session or open it, then mark student
+            sess = AttendanceSession.objects.filter(section=sec, date=today).first()
+            if not sess:
+                sess = open_session(sec, today, actor=user)
+            rec = mark_student(sess, stu, status_val, note='', actor=user)
+            results.append(rec)
+        except Exception as e:
+            errors.append(e)
+        finally:
+            connection.close()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        f1 = executor.submit(tap_student, s1.id, AttendanceStatus.PRESENT)
+        f2 = executor.submit(tap_student, s2.id, AttendanceStatus.LATE)
+        concurrent.futures.wait([f1, f2])
+
+    assert len(errors) == 0, f"Thread errors occurred: {errors}"
+    assert len(results) == 2
+
+    # Exactly 1 AttendanceSession was created
+    sessions = AttendanceSession.objects.filter(section=section, date=today)
+    assert sessions.count() == 1
+    session = sessions.first()
+    assert session.status == SessionStatus.DRAFT
+
+    # Only s1 and s2 have records; s3 has NO record and NO status default
+    records = AttendanceRecord.objects.filter(session=session)
+    assert records.count() == 2
+    record_student_ids = set(records.values_list('student_id', flat=True))
+    assert s1.id in record_student_ids
+    assert s2.id in record_student_ids
+    assert s3.id not in record_student_ids
+
+    # Statuses match taps
+    r1 = records.get(student=s1)
+    r2 = records.get(student=s2)
+    assert r1.status == AttendanceStatus.PRESENT
+    assert r2.status == AttendanceStatus.LATE
+
+    # Counters reflect 3 in roster, 1 present, 1 late, 0 absent, 0 excused
+    session.refresh_from_db()
+    assert session.roster_count == 3
+    assert session.present_count == 1
+    assert session.late_count == 1
+    assert session.absent_count == 0
+    assert session.excused_count == 0
+
+
+def test_no_writes_on_get_audit(session_setup, client, monkeypatch):
+    """Verify GET requests to take screen, dashboard, and student profile never create sessions or records."""
+    section = session_setup['section']
+    ct_user = session_setup['ct_user']
+    admin_user = session_setup['admin_user']
+    s1 = session_setup['s1']
+    today = datetime.date(2026, 10, 15)
+    monkeypatch.setattr('apps.attendance.selectors.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.views.get_today', lambda: today)
+
+    # 1. Take Attendance screen via GET as class teacher
+    client.force_login(ct_user)
+    take_url = reverse('attendance:take', kwargs={'section_id': section.id, 'date_str': '2026-10-15'})
+    resp = client.get(take_url)
+    assert resp.status_code == 200
+
+    # Assert 0 sessions, 0 records, 0 audit events
+    assert AttendanceSession.objects.count() == 0
+    assert AttendanceRecord.objects.count() == 0
+    assert AuditEvent.objects.filter(event_type__startswith="attendance.").count() == 0
+
+    # 2. Main Dashboard via GET as admin
+    client.force_login(admin_user)
+    dash_url = reverse('attendance:dashboard')
+    resp2 = client.get(dash_url + '?date=2026-10-15')
+    assert resp2.status_code == 200
+    assert AttendanceSession.objects.count() == 0
+    assert AttendanceRecord.objects.count() == 0
+    assert AuditEvent.objects.filter(event_type__startswith="attendance.").count() == 0
+
+    # 3. Student Attendance summary tab via GET
+    stu_url = reverse('attendance:student_attendance_tab', kwargs={'student_id': s1.id})
+    resp3 = client.get(stu_url)
+    assert resp3.status_code == 200
+    assert AttendanceSession.objects.count() == 0
+    assert AttendanceRecord.objects.count() == 0
+    assert AuditEvent.objects.filter(event_type__startswith="attendance.").count() == 0
+
 

@@ -36,6 +36,10 @@ class RosterItem:
         self.status = record.status if record else None
         self.note = (record.note if record else '') if can_view_notes else ''
 
+    @property
+    def id(self):
+        return self.record_id
+
     def __getitem__(self, key: str):
         return getattr(self, key)
 

@@ -317,12 +317,6 @@ class TakeAttendanceView(View):
             raise PermissionDenied("You do not have permission to view or take attendance for this section.")
 
         session = AttendanceSession.objects.filter(section=section, date=target_date).first()
-        if not session and can_edit:
-            try:
-                session = open_session(section, target_date, request.user)
-            except (ValidationError, PermissionDenied):
-                can_edit = False
-                is_read_only = True
 
         data = section_day_view(section, target_date, requesting_user=request.user)
         prev_date, next_date = get_surrounding_teaching_days(section, target_date)
@@ -380,7 +374,13 @@ class MarkStudentHTMXView(View):
             return HttpResponse("Permission denied.", status=403)
 
         session = AttendanceSession.objects.filter(section=section, date=target_date).first()
-        if not session or session.status == SessionStatus.SUBMITTED:
+        if not session:
+            try:
+                session = open_session(section, target_date, request.user)
+            except (ValidationError, PermissionDenied) as e:
+                msg = e.messages[0] if hasattr(e, 'messages') else str(e)
+                return HttpResponse(msg, status=400)
+        elif session.status == SessionStatus.SUBMITTED:
             return HttpResponse("Session is closed or submitted.", status=400)
 
         student_id = request.POST.get('student_id')
@@ -435,7 +435,13 @@ class MarkAllHTMXView(View):
             return HttpResponse("Permission denied.", status=403)
 
         session = AttendanceSession.objects.filter(section=section, date=target_date).first()
-        if not session or session.status == SessionStatus.SUBMITTED:
+        if not session:
+            try:
+                session = open_session(section, target_date, request.user)
+            except (ValidationError, PermissionDenied) as e:
+                msg = e.messages[0] if hasattr(e, 'messages') else str(e)
+                return HttpResponse(msg, status=400)
+        elif session.status == SessionStatus.SUBMITTED:
             return HttpResponse("Session is closed or submitted.", status=400)
 
         status = request.POST.get('status', AttendanceStatus.PRESENT)
@@ -485,7 +491,13 @@ class RefreshRosterHTMXView(View):
             return HttpResponse("Permission denied.", status=403)
 
         session = AttendanceSession.objects.filter(section=section, date=target_date).first()
-        if not session or session.status == SessionStatus.SUBMITTED:
+        if not session:
+            try:
+                session = open_session(section, target_date, request.user)
+            except (ValidationError, PermissionDenied) as e:
+                msg = e.messages[0] if hasattr(e, 'messages') else str(e)
+                return HttpResponse(msg, status=400)
+        elif session.status == SessionStatus.SUBMITTED:
             return HttpResponse("Session is closed or submitted.", status=400)
 
         try:
@@ -533,7 +545,9 @@ class SubmitAttendanceView(View):
             )
             raise PermissionDenied("Permission denied.")
 
-        session = get_object_or_404(AttendanceSession, section=section, date=target_date)
+        session = AttendanceSession.objects.filter(section=section, date=target_date).first()
+        if not session:
+            return HttpResponse("Cannot submit an attendance register that has not been started.", status=400)
         try:
             submit_session(session, actor=request.user)
         except (ValidationError, PermissionDenied) as e:
