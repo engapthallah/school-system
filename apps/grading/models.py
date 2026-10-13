@@ -35,6 +35,12 @@ class SnapshotStatus(models.TextChoices):
     EXEMPT = 'EXEMPT', 'Exempt'
 
 
+class ComponentKind(models.TextChoices):
+    QUIZ = 'QUIZ', 'Quiz'
+    CLASS_WORK = 'CLASS_WORK', 'Class Work'
+    EXAM = 'EXAM', 'Exam'
+
+
 class GradeScale(BaseModel):
     """Grade scale definition attached to an academic year."""
     academic_year = models.ForeignKey(
@@ -108,6 +114,14 @@ class GradeBand(BaseModel):
                 condition=models.Q(min_score__gte=Decimal('0.0'), max_score__lte=Decimal('100.0')),
                 name='grade_band_score_range'
             ),
+            models.UniqueConstraint(
+                fields=['scale', 'letter'],
+                name='unique_grade_band_letter_per_scale'
+            ),
+            models.UniqueConstraint(
+                fields=['scale', 'order'],
+                name='unique_grade_band_order_per_scale'
+            ),
         ]
 
     def __str__(self):
@@ -163,6 +177,11 @@ class AssessmentComponent(BaseModel):
         related_name='components'
     )
     name = models.CharField(max_length=50)
+    kind = models.CharField(
+        max_length=20,
+        choices=ComponentKind.choices,
+        default=ComponentKind.QUIZ
+    )
     weight = models.DecimalField(max_digits=5, decimal_places=2)
     order = models.PositiveIntegerField(default=1)
 
@@ -172,6 +191,18 @@ class AssessmentComponent(BaseModel):
             models.UniqueConstraint(
                 fields=['structure', 'name'],
                 name='unique_component_name_per_structure'
+            ),
+            models.UniqueConstraint(
+                fields=['structure', 'kind'],
+                name='unique_component_kind_per_structure'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=[
+                    ComponentKind.QUIZ,
+                    ComponentKind.CLASS_WORK,
+                    ComponentKind.EXAM
+                ]),
+                name='assessment_component_kind_valid'
             ),
             models.CheckConstraint(
                 condition=models.Q(weight__gt=Decimal('0.0'), weight__lte=Decimal('100.0')),
@@ -436,22 +467,25 @@ class TermGradeSnapshot(BaseModel):
     def __str__(self):
         return f"{self.student.admission_number} - {self.subject.name} ({self.term.name}) v{self.version}: {self.status} {self.final_letter_grade}"
 
+    def supersede(self):
+        """
+        Marks this snapshot as superseded by atomically flipping is_current to False.
+        Uses queryset update so updated_at is untouched, satisfying the database append-only trigger.
+        """
+        if not self.is_current:
+            raise ValueError("Cannot supersede an already inactive snapshot.")
+        rows_updated = TermGradeSnapshot.objects.filter(pk=self.pk, is_current=True).update(is_current=False)
+        if rows_updated == 0:
+            raise ValueError("Failed to supersede: snapshot was not found or already superseded.")
+        self.is_current = False
+        return rows_updated
+
     def save(self, *args, **kwargs):
-        """Python-level safeguard: allow ONLY flipping is_current from True to False."""
-        if self.pk:
-            existing = TermGradeSnapshot.objects.filter(pk=self.pk).first()
-            if existing:
-                if existing.is_current and not self.is_current:
-                    # Verify no other field changed
-                    if (existing.student_id == self.student_id and
-                        existing.subject_id == self.subject_id and
-                        existing.term_id == self.term_id and
-                        existing.version == self.version and
-                        existing.status == self.status and
-                        existing.final_numeric_score == self.final_numeric_score and
-                        existing.final_letter_grade == self.final_letter_grade):
-                        return super().save(*args, **kwargs)
-                raise PermissionError("TermGradeSnapshot records are append-only. Modifying snapshot data is prohibited.")
+        """Python-level safeguard: direct updates via save() are prohibited; use supersede()."""
+        if self.pk and TermGradeSnapshot.objects.filter(pk=self.pk).exists():
+            raise PermissionError(
+                "TermGradeSnapshot records are append-only. Direct updates via save() are prohibited; use supersede() instead."
+            )
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):

@@ -18,6 +18,7 @@ from apps.grading.models import (
     ScoreStatus,
     SheetStatus,
     SnapshotStatus,
+    ComponentKind,
 )
 
 User = get_user_model()
@@ -85,7 +86,59 @@ def grading_base_data(db):
 
 
 # ==============================================================================
-# 1. GRADE BAND & EXCLUSION CONSTRAINT TESTS
+# 1. GRADE SCALE CONSTRAINTS TESTS
+# ==============================================================================
+
+@pytest.mark.django_db
+def test_grade_scale_pass_mark_range_constraint(grading_base_data):
+    """Asserts grade_scale_pass_mark_range rejects pass marks < 0 or > 100."""
+    ay = grading_base_data['academic_year']
+
+    # pass_mark < 0 must fail
+    with pytest.raises(IntegrityError, match='grade_scale_pass_mark_range'):
+        with transaction.atomic():
+            GradeScale.objects.create(academic_year=ay, name='Invalid Low', pass_mark=Decimal('-5.0'), is_active=False)
+
+    # pass_mark > 100 must fail
+    with pytest.raises(IntegrityError, match='grade_scale_pass_mark_range'):
+        with transaction.atomic():
+            GradeScale.objects.create(academic_year=ay, name='Invalid High', pass_mark=Decimal('105.0'), is_active=False)
+
+    # valid pass_mark succeeds
+    valid_scale = GradeScale.objects.create(academic_year=ay, name='Valid Scale', pass_mark=Decimal('50.0'), is_active=False)
+    assert valid_scale.pk is not None
+
+
+@pytest.mark.django_db
+def test_unique_active_grade_scale_per_year_partial_constraint(grading_base_data):
+    """
+    Asserts unique_active_grade_scale_per_year partial unique constraint:
+    - Multiple active scales for the same academic year fail IntegrityError.
+    - An active scale and an inactive scale for the same academic year succeed.
+    - Multiple inactive scales for the same academic year succeed.
+    """
+    ay = grading_base_data['academic_year']
+
+    # First active scale
+    s1 = GradeScale.objects.create(academic_year=ay, name='Active Scale 1', pass_mark=Decimal('50.0'), is_active=True)
+    assert s1.pk is not None
+
+    # Second active scale for same year must fail
+    with pytest.raises(IntegrityError, match='unique_active_grade_scale_per_year'):
+        with transaction.atomic():
+            GradeScale.objects.create(academic_year=ay, name='Active Scale 2', pass_mark=Decimal('50.0'), is_active=True)
+
+    # Inactive scale for same year succeeds
+    s_inactive1 = GradeScale.objects.create(academic_year=ay, name='Inactive Scale 1', pass_mark=Decimal('50.0'), is_active=False)
+    assert s_inactive1.pk is not None
+
+    # Second inactive scale for same year succeeds
+    s_inactive2 = GradeScale.objects.create(academic_year=ay, name='Inactive Scale 2', pass_mark=Decimal('50.0'), is_active=False)
+    assert s_inactive2.pk is not None
+
+
+# ==============================================================================
+# 2. GRADE BAND & EXCLUSION CONSTRAINT TESTS
 # ==============================================================================
 
 @pytest.mark.django_db(transaction=True)
@@ -149,14 +202,15 @@ def test_grade_band_empty_band_rejected(grading_base_data):
         pass_mark=Decimal('50.0')
     )
     with pytest.raises(IntegrityError, match='grade_band_max_gt_min'):
-        GradeBand.objects.create(
-            scale=scale,
-            letter='Invalid',
-            min_score=Decimal('70.0'),
-            max_score=Decimal('70.0'),
-            bounds='[)',
-            order=1
-        )
+        with transaction.atomic():
+            GradeBand.objects.create(
+                scale=scale,
+                letter='Invalid',
+                min_score=Decimal('70.0'),
+                max_score=Decimal('70.0'),
+                bounds='[)',
+                order=1
+            )
 
 
 @pytest.mark.django_db
@@ -192,17 +246,37 @@ def test_grade_band_inclusive_upper_only_allowed_at_100(grading_base_data):
 
 
 @pytest.mark.django_db
-def test_exactly_100_score_matches_top_band(grading_base_data):
-    """Tests that score 100.0 maps to top band using numrange containment check."""
+def test_grade_band_uniqueness_constraints(grading_base_data):
+    """Asserts UniqueConstraint for (scale, letter) and (scale, order)."""
+    scale = GradeScale.objects.create(
+        academic_year=grading_base_data['academic_year'],
+        name='Uniqueness Scale',
+        pass_mark=Decimal('50.0')
+    )
+    GradeBand.objects.create(scale=scale, letter='A', min_score=Decimal('90.0'), max_score=Decimal('100.0'), bounds='[]', order=1)
+
+    # Duplicate letter under same scale fails
+    with pytest.raises(IntegrityError, match='unique_grade_band_letter_per_scale'):
+        with transaction.atomic():
+            GradeBand.objects.create(scale=scale, letter='A', min_score=Decimal('80.0'), max_score=Decimal('90.0'), bounds='[)', order=2)
+
+    # Duplicate order under same scale fails
+    with pytest.raises(IntegrityError, match='unique_grade_band_order_per_scale'):
+        with transaction.atomic():
+            GradeBand.objects.create(scale=scale, letter='B', min_score=Decimal('80.0'), max_score=Decimal('90.0'), bounds='[)', order=1)
+
+
+@pytest.mark.django_db
+def test_band_data_boundary_numrange_containment_at_100(grading_base_data):
+    """Checks band data boundaries: asserts PostgreSQL numrange containment @> maps 100.0 to top band."""
     scale = GradeScale.objects.create(
         academic_year=grading_base_data['academic_year'],
         name='Boundary Scale',
         pass_mark=Decimal('50.0')
     )
     GradeBand.objects.create(scale=scale, letter='B', min_score=Decimal('80.0'), max_score=Decimal('90.0'), bounds='[)', order=2)
-    top_band = GradeBand.objects.create(scale=scale, letter='A', min_score=Decimal('90.0'), max_score=Decimal('100.0'), bounds='[]', order=1)
+    GradeBand.objects.create(scale=scale, letter='A', min_score=Decimal('90.0'), max_score=Decimal('100.0'), bounds='[]', order=1)
 
-    # Query using PostgreSQL numrange containment
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT letter FROM grading_gradeband
@@ -215,7 +289,186 @@ def test_exactly_100_score_matches_top_band(grading_base_data):
 
 
 # ==============================================================================
-# 2. STUDENT SCORE CONSTRAINTS TESTS
+# 3. ASSESSMENT STRUCTURE & COMPONENT CONSTRAINTS TESTS
+# ==============================================================================
+
+@pytest.mark.django_db
+def test_assessment_structure_unique_per_term_grade(grading_base_data):
+    """Asserts unique_assessment_structure_per_term_grade prevents duplicates for (term, grade_level)."""
+    data = grading_base_data
+    AssessmentStructure.objects.create(
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level']
+    )
+
+    with pytest.raises(IntegrityError, match='unique_assessment_structure_per_term_grade'):
+        with transaction.atomic():
+            AssessmentStructure.objects.create(
+                academic_year=data['academic_year'],
+                term=data['term'],
+                grade_level=data['grade_level']
+            )
+
+
+@pytest.mark.django_db
+def test_assessment_component_constraints(grading_base_data):
+    """Asserts weight positive, kind valid, and unique kind per structure."""
+    data = grading_base_data
+    structure = AssessmentStructure.objects.create(
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level']
+    )
+
+    # 1. Weight <= 0 fails
+    with pytest.raises(IntegrityError, match='assessment_component_weight_positive'):
+        with transaction.atomic():
+            AssessmentComponent.objects.create(
+                structure=structure,
+                name='Invalid Weight',
+                kind=ComponentKind.QUIZ,
+                weight=Decimal('0.0'),
+                order=1
+            )
+
+    # 2. Weight > 100 fails
+    with pytest.raises(IntegrityError, match='assessment_component_weight_positive'):
+        with transaction.atomic():
+            AssessmentComponent.objects.create(
+                structure=structure,
+                name='Invalid Weight High',
+                kind=ComponentKind.QUIZ,
+                weight=Decimal('105.0'),
+                order=1
+            )
+
+    # 3. Create valid QUIZ component
+    c_quiz = AssessmentComponent.objects.create(
+        structure=structure,
+        name='Quizzes',
+        kind=ComponentKind.QUIZ,
+        weight=Decimal('20.0'),
+        order=1
+    )
+    assert c_quiz.pk is not None
+
+    # 4. Duplicate kind under same structure fails
+    with pytest.raises(IntegrityError, match='unique_component_kind_per_structure'):
+        with transaction.atomic():
+            AssessmentComponent.objects.create(
+                structure=structure,
+                name='Second Quiz Component',
+                kind=ComponentKind.QUIZ,
+                weight=Decimal('20.0'),
+                order=2
+            )
+
+    # 5. Invalid kind fails CheckConstraint
+    with pytest.raises(IntegrityError, match='assessment_component_kind_valid'):
+        with transaction.atomic():
+            AssessmentComponent.objects.create(
+                structure=structure,
+                name='Invalid Kind',
+                kind='UNKNOWN_KIND',
+                weight=Decimal('20.0'),
+                order=3
+            )
+
+
+@pytest.mark.django_db
+def test_assessment_item_constraints(grading_base_data):
+    """Asserts assessment_item_max_score_positive and unique name per (component, subject)."""
+    data = grading_base_data
+    structure = AssessmentStructure.objects.create(
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level']
+    )
+    comp = AssessmentComponent.objects.create(
+        structure=structure,
+        name='Quizzes',
+        kind=ComponentKind.QUIZ,
+        weight=Decimal('20.0'),
+        order=1
+    )
+
+    # 1. max_score <= 0 fails
+    with pytest.raises(IntegrityError, match='assessment_item_max_score_positive'):
+        with transaction.atomic():
+            AssessmentItem.objects.create(
+                component=comp,
+                subject=data['subject'],
+                name='Zero Score Item',
+                max_score=Decimal('0.0'),
+                order=1
+            )
+
+    # 2. Valid item succeeds
+    i1 = AssessmentItem.objects.create(
+        component=comp,
+        subject=data['subject'],
+        name='Quiz 1',
+        max_score=Decimal('20.0'),
+        order=1
+    )
+    assert i1.pk is not None
+
+    # 3. Duplicate name under (component, subject) fails
+    with pytest.raises(IntegrityError, match='unique_item_name_per_component_subject'):
+        with transaction.atomic():
+            AssessmentItem.objects.create(
+                component=comp,
+                subject=data['subject'],
+                name='Quiz 1',
+                max_score=Decimal('20.0'),
+                order=2
+            )
+
+
+# ==============================================================================
+# 4. SCORE SHEET CONSTRAINTS TESTS
+# ==============================================================================
+
+@pytest.mark.django_db
+def test_scoresheet_constraints(grading_base_data):
+    """Asserts unique_scoresheet_per_section_term_subject and scoresheet_status_valid."""
+    data = grading_base_data
+
+    # 1. Create valid DRAFT sheet
+    sheet = ScoreSheet.objects.create(
+        section=data['section'],
+        term=data['term'],
+        subject=data['subject'],
+        status=SheetStatus.DRAFT
+    )
+    assert sheet.pk is not None
+
+    # 2. Duplicate (section, term, subject) fails
+    with pytest.raises(IntegrityError, match='unique_scoresheet_per_section_term_subject'):
+        with transaction.atomic():
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=data['subject'],
+                status=SheetStatus.DRAFT
+            )
+
+    # 3. Invalid status fails CheckConstraint
+    with pytest.raises(IntegrityError, match='scoresheet_status_valid'):
+        with transaction.atomic():
+            # Use another subject for testing status check
+            sub2 = Subject.objects.create(name='Science Grading', code='SCI-GRD')
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=sub2,
+                status='UNKNOWN_STATUS'
+            )
+
+
+# ==============================================================================
+# 5. STUDENT SCORE CONSTRAINTS TESTS
 # ==============================================================================
 
 @pytest.fixture
@@ -229,6 +482,7 @@ def assessment_item_setup(grading_base_data):
     comp = AssessmentComponent.objects.create(
         structure=structure,
         name='Quiz',
+        kind=ComponentKind.QUIZ,
         weight=Decimal('20.0'),
         order=1
     )
@@ -340,17 +594,14 @@ def test_student_score_unique_student_item(grading_base_data, assessment_item_se
 
 
 # ==============================================================================
-# 3. TERM GRADE SNAPSHOT & APPEND-ONLY TRIGGER TESTS
+# 6. TERM GRADE SNAPSHOT & APPEND-ONLY TRIGGER TESTS
 # ==============================================================================
 
 @pytest.mark.django_db(transaction=True)
-def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_data):
+def test_snapshot_supersede_method_succeeds(grading_base_data):
     """
-    Tests that superseding an existing snapshot works for:
-    - COMPLETE snapshot
-    - INCOMPLETE snapshot (where final score is NULL)
-    - EXEMPT snapshot (where final score is NULL)
-    by flipping is_current TRUE -> FALSE, then creating version 2 with is_current=TRUE.
+    Tests that snapshot.supersede() atomically marks is_current=False via queryset update,
+    satisfying the append-only trigger for COMPLETE, INCOMPLETE, and EXEMPT snapshots.
     """
     data = grading_base_data
     scale_json = {'bands': [{'letter': 'A', 'min': 90, 'max': 100}]}
@@ -373,10 +624,12 @@ def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_d
         is_current=True,
         locked_by=data['user']
     )
-    # Supersede COMPLETE: flip is_current to False, insert v2
-    s_complete.is_current = False
-    s_complete.save(update_fields=['is_current'])
+    # Supersede via model method
+    s_complete.supersede()
+    assert not s_complete.is_current
+    assert not TermGradeSnapshot.objects.get(pk=s_complete.pk).is_current
 
+    # Create version 2
     s_complete_v2 = TermGradeSnapshot.objects.create(
         student=data['student'],
         subject=data['subject'],
@@ -394,9 +647,8 @@ def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_d
         locked_by=data['user']
     )
     assert s_complete_v2.version == 2
-    assert not TermGradeSnapshot.objects.get(pk=s_complete.pk).is_current
 
-    # Cleanup for next student
+    # 2. INCOMPLETE Snapshot (null scores)
     student_inc = Student.objects.create(
         admission_number='GRD-0002',
         first_name='Fatima',
@@ -404,8 +656,6 @@ def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_d
         date_of_birth=datetime.date(2018, 2, 2),
         gender='FEMALE'
     )
-
-    # 2. INCOMPLETE Snapshot (null scores)
     s_inc = TermGradeSnapshot.objects.create(
         student=student_inc,
         subject=data['subject'],
@@ -422,9 +672,8 @@ def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_d
         is_current=True,
         locked_by=data['user']
     )
-    # Supersede INCOMPLETE: flip is_current to False
-    s_inc.is_current = False
-    s_inc.save(update_fields=['is_current'])
+    s_inc.supersede()
+    assert not s_inc.is_current
 
     s_inc_v2 = TermGradeSnapshot.objects.create(
         student=student_inc,
@@ -468,27 +717,34 @@ def test_snapshot_superseding_complete_incomplete_exempt_succeeds(grading_base_d
         is_current=True,
         locked_by=data['user']
     )
-    # Supersede EXEMPT: flip is_current to False
-    s_ex.is_current = False
-    s_ex.save(update_fields=['is_current'])
+    s_ex.supersede()
+    assert not s_ex.is_current
 
-    s_ex_v2 = TermGradeSnapshot.objects.create(
-        student=student_ex,
+
+@pytest.mark.django_db
+def test_snapshot_save_method_raises_permission_error(grading_base_data):
+    """Asserts that attempting to call .save() on an existing snapshot raises PermissionError."""
+    data = grading_base_data
+    snap = TermGradeSnapshot.objects.create(
+        student=data['student'],
         subject=data['subject'],
         academic_year=data['academic_year'],
         term=data['term'],
         grade_level=data['grade_level'],
         section=data['section'],
-        status=SnapshotStatus.EXEMPT,
-        final_numeric_score=None,
-        final_letter_grade='',
-        scale_snapshot=scale_json,
-        weights_snapshot=weights_json,
-        version=2,
+        status=SnapshotStatus.COMPLETE,
+        final_numeric_score=Decimal('90.0'),
+        final_letter_grade='A',
+        scale_snapshot={'bands': []},
+        weights_snapshot={'components': []},
+        version=1,
         is_current=True,
         locked_by=data['user']
     )
-    assert s_ex_v2.version == 2
+
+    with pytest.raises(PermissionError, match='append-only. Direct updates via save'):
+        snap.final_numeric_score = Decimal('95.0')
+        snap.save()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -565,7 +821,7 @@ def test_snapshot_trigger_and_python_block_delete(grading_base_data):
 
 @pytest.mark.django_db
 def test_snapshot_constraints_enforcement(grading_base_data):
-    """Asserts partial unique on is_current and check constraints on TermGradeSnapshot."""
+    """Asserts partial unique on is_current, unique version, and check constraints on TermGradeSnapshot."""
     data = grading_base_data
     scale_json = {'bands': []}
     weights_json = {'components': []}
@@ -609,7 +865,7 @@ def test_snapshot_constraints_enforcement(grading_base_data):
             )
 
     # 3. Create valid active snapshot
-    TermGradeSnapshot.objects.create(
+    s1 = TermGradeSnapshot.objects.create(
         student=data['student'],
         subject=data['subject'],
         academic_year=data['academic_year'],
@@ -624,6 +880,7 @@ def test_snapshot_constraints_enforcement(grading_base_data):
         version=1,
         is_current=True
     )
+    assert s1.pk is not None
 
     # 4. Attempting second active snapshot for same (student, subject, term) must fail partial unique constraint
     with pytest.raises(IntegrityError, match='unique_current_term_grade_snapshot'):
@@ -641,5 +898,25 @@ def test_snapshot_constraints_enforcement(grading_base_data):
                 scale_snapshot=scale_json,
                 weights_snapshot=weights_json,
                 version=2,
+                is_current=True
+            )
+
+    # 5. Duplicate (student, subject, term, version) fails unique_term_grade_snapshot_version
+    s1.supersede()
+    with pytest.raises(IntegrityError, match='unique_term_grade_snapshot_version'):
+        with transaction.atomic():
+            TermGradeSnapshot.objects.create(
+                student=data['student'],
+                subject=data['subject'],
+                academic_year=data['academic_year'],
+                term=data['term'],
+                grade_level=data['grade_level'],
+                section=data['section'],
+                status=SnapshotStatus.COMPLETE,
+                final_numeric_score=Decimal('90.0'),
+                final_letter_grade='A',
+                scale_snapshot=scale_json,
+                weights_snapshot=weights_json,
+                version=1,  # Duplicate version 1
                 is_current=True
             )
