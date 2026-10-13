@@ -18,6 +18,7 @@ from apps.attendance.services import (
     mark_student,
     mark_all,
     submit_session,
+    StaleSaveError,
 )
 from apps.core.models import AuditEvent
 from apps.staff.models import StaffMember, Position, StaffCategory, ClassTeacherAssignment
@@ -516,5 +517,137 @@ def test_no_writes_on_get_audit(session_setup, client, monkeypatch):
     assert AttendanceSession.objects.count() == 0
     assert AttendanceRecord.objects.count() == 0
     assert AuditEvent.objects.filter(event_type__startswith="attendance.").count() == 0
+
+
+def test_version_increments_and_stale_save_service(session_setup, monkeypatch):
+    """Test version increments on mutations and StaleSaveError when expected_version does not match."""
+    section = session_setup['section']
+    ct_user = session_setup['ct_user']
+    s1 = session_setup['s1']
+    s2 = session_setup['s2']
+    today = datetime.date(2026, 10, 15)
+    monkeypatch.setattr('apps.attendance.selectors.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
+
+    session = open_session(section, today, ct_user)
+    assert session.version == 1
+
+    # mark_student with expected_version=1 succeeds and increments to 2
+    rec1 = mark_student(session, s1, AttendanceStatus.PRESENT, "", ct_user, expected_version=1)
+    session.refresh_from_db()
+    assert session.version == 2
+
+    # mark_student with stale expected_version=1 fails with StaleSaveError
+    with pytest.raises(StaleSaveError) as exc_info:
+        mark_student(session, s2, AttendanceStatus.ABSENT, "", ct_user, expected_version=1)
+    assert "Expected version 1, found 2" in str(exc_info.value)
+
+    # mark_student with correct expected_version=2 succeeds and increments to 3
+    rec2 = mark_student(session, s2, AttendanceStatus.ABSENT, "", ct_user, expected_version=2)
+    session.refresh_from_db()
+    assert session.version == 3
+
+    # mark_all with stale expected_version=2 fails
+    with pytest.raises(StaleSaveError):
+        mark_all(session, AttendanceStatus.PRESENT, ct_user, expected_version=2)
+
+    # mark_all with expected_version=3 succeeds and increments to 4
+    mark_all(session, AttendanceStatus.PRESENT, ct_user, expected_version=3)
+    session.refresh_from_db()
+    assert session.version == 4
+
+    # submit_session with stale expected_version=3 fails
+    with pytest.raises(StaleSaveError):
+        submit_session(session, ct_user, expected_version=3)
+
+    # submit_session with expected_version=4 succeeds and increments to 5
+    sub_session, msg = submit_session(session, ct_user, expected_version=4)
+    session.refresh_from_db()
+    assert session.version == 5
+    assert session.status == SessionStatus.SUBMITTED
+
+
+def test_tap_several_students_then_submit_via_htmx(session_setup, client, monkeypatch):
+    """Test: tap several students then submit as the same user succeeds without 409.
+    
+    Verifies that each per-tap response returns the updated version via OOB swap,
+    which is included in subsequent taps and the final submission.
+    """
+    section = session_setup['section']
+    ct_user = session_setup['ct_user']
+    s1 = session_setup['s1']
+    s2 = session_setup['s2']
+    today = datetime.date(2026, 10, 15)
+    monkeypatch.setattr('apps.attendance.selectors.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.views.get_today', lambda: today)
+
+    client.force_login(ct_user)
+    date_str = '2026-10-15'
+    mark_url = reverse('attendance:mark_student', kwargs={'section_id': section.id, 'date_str': date_str})
+    submit_url = reverse('attendance:submit', kwargs={'section_id': section.id, 'date_str': date_str})
+
+    # 1. Tap s1 with initial version=1 (session is created on first tap)
+    resp1 = client.post(mark_url, {'student_id': str(s1.id), 'status': AttendanceStatus.PRESENT, 'version': '1'})
+    assert resp1.status_code == 200
+    # Response contains OOB input updating version to 2
+    assert 'hx-swap-oob="true"' in resp1.content.decode()
+    assert 'id="session-version-input"' in resp1.content.decode()
+    assert 'value="2"' in resp1.content.decode()
+
+    # 2. Tap s2 with version=2
+    resp2 = client.post(mark_url, {'student_id': str(s2.id), 'status': AttendanceStatus.LATE, 'version': '2'})
+    assert resp2.status_code == 200
+    # Response contains OOB input updating version to 3
+    assert 'value="3"' in resp2.content.decode()
+
+    # 3. Submit register with version=3
+    resp3 = client.post(submit_url, {'version': '3'})
+    # Submitting succeeds without 409 and redirects
+    assert resp3.status_code == 302
+
+    session = AttendanceSession.objects.get(section=section, date=today)
+    assert session.status == SessionStatus.SUBMITTED
+    assert session.version == 4
+    assert session.present_count == 1
+    assert session.late_count == 1
+
+
+def test_stale_save_htmx_returns_409(session_setup, client, monkeypatch):
+    """Test that submitting an outdated version returns HTTP 409 Conflict."""
+    section = session_setup['section']
+    ct_user = session_setup['ct_user']
+    s1 = session_setup['s1']
+    today = datetime.date(2026, 10, 15)
+    monkeypatch.setattr('apps.attendance.selectors.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
+    monkeypatch.setattr('apps.attendance.views.get_today', lambda: today)
+
+    client.force_login(ct_user)
+    date_str = '2026-10-15'
+    mark_url = reverse('attendance:mark_student', kwargs={'section_id': section.id, 'date_str': date_str})
+    mark_all_url = reverse('attendance:mark_all', kwargs={'section_id': section.id, 'date_str': date_str})
+    submit_url = reverse('attendance:submit', kwargs={'section_id': section.id, 'date_str': date_str})
+
+    # Open session and bump version to 3
+    session = open_session(section, today, ct_user)
+    session.version = 3
+    session.save(update_fields=['version'])
+
+    # Stale per-tap with version=1 returns 409
+    resp_tap = client.post(mark_url, {'student_id': str(s1.id), 'status': AttendanceStatus.PRESENT, 'version': '1'})
+    assert resp_tap.status_code == 409
+    assert "Expected version 1, found 3" in resp_tap.content.decode()
+
+    # Stale mark-all with version=1 returns 409
+    resp_all = client.post(mark_all_url, {'status': AttendanceStatus.PRESENT, 'version': '1'})
+    assert resp_all.status_code == 409
+    assert "Expected version 1, found 3" in resp_all.content.decode()
+
+    # Stale submit with version=1 returns 409
+    resp_sub = client.post(submit_url, {'version': '1'})
+    assert resp_sub.status_code == 409
+    assert "Expected version 1, found 3" in resp_sub.content.decode()
+
 
 

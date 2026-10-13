@@ -25,6 +25,11 @@ from apps.staff.models import ClassTeacherAssignment
 from apps.students.models import Student
 
 
+class StaleSaveError(Exception):
+    """Raised when an optimistic concurrency version check fails on AttendanceSession."""
+    pass
+
+
 def check_can_take_attendance(actor, section: Section, date: datetime.date) -> Tuple[bool, bool]:
     """Check whether actor is permitted to take or edit attendance for section on date.
 
@@ -154,7 +159,7 @@ def open_session(section: Section, date: datetime.date, actor) -> AttendanceSess
         return AttendanceSession.objects.get(section=section, date=date)
 
 
-def refresh_roster(session: AttendanceSession, actor) -> int:
+def refresh_roster(session: AttendanceSession, actor, expected_version: Optional[int] = None) -> int:
     """Refresh roster count for an AttendanceSession.
 
     Updates roster_count for newly enrolled students; does not create records for untapped students;
@@ -170,14 +175,21 @@ def refresh_roster(session: AttendanceSession, actor) -> int:
         if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Cannot refresh roster for a submitted attendance session.")
 
+        if expected_version is not None and locked_session.version != int(expected_version):
+            raise StaleSaveError(
+                f"Session was modified by another request. Expected version {expected_version}, found {locked_session.version}."
+            )
+
         roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
         old_count = locked_session.roster_count
         new_count = len(roster_items)
         added_count = max(0, new_count - old_count)
 
         if added_count > 0:
+            locked_session.version += 1
             locked_session.roster_count = new_count
-            locked_session.save(update_fields=['roster_count'])
+            locked_session.save(update_fields=['roster_count', 'version'])
+            session.version = locked_session.version
 
             record_audit_event(
                 actor=actor,
@@ -198,7 +210,8 @@ def mark_student(
     student: Student,
     status: str,
     note: str,
-    actor
+    actor,
+    expected_version: Optional[int] = None
 ) -> AttendanceRecord:
     """Mark a student's attendance in an OPEN session per Section 4.3.
 
@@ -222,6 +235,11 @@ def mark_student(
         if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Direct marking is prohibited on submitted attendance sessions.")
 
+        if expected_version is not None and locked_session.version != int(expected_version):
+            raise StaleSaveError(
+                f"Session was modified by another request. Expected version {expected_version}, found {locked_session.version}."
+            )
+
         record = AttendanceRecord.objects.select_for_update().filter(session=locked_session, student=student).first()
         if not record:
             record = AttendanceRecord.objects.create(
@@ -239,15 +257,17 @@ def mark_student(
             record.marked_at = timezone.now()
             record.save(update_fields=['status', 'note', 'marked_by', 'marked_at', 'updated_at'])
 
+        locked_session.version += 1
         counts = compute_session_counts(locked_session)
         for k, v in counts.items():
             setattr(locked_session, k, v)
-        locked_session.save(update_fields=list(counts.keys()))
+        locked_session.save(update_fields=list(counts.keys()) + ['version'])
+        session.version = locked_session.version
 
         return record
 
 
-def mark_all(session: AttendanceSession, status: str, actor) -> int:
+def mark_all(session: AttendanceSession, status: str, actor, expected_version: Optional[int] = None) -> int:
     """Bulk mark all students in an OPEN session per Section 4.4.
 
     EXCUSED is not allowed in bulk. Updates session counters and audits.
@@ -267,6 +287,11 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
         locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
         if locked_session.status != SessionStatus.DRAFT:
             raise ValidationError("Cannot bulk mark a submitted attendance session.")
+
+        if expected_version is not None and locked_session.version != int(expected_version):
+            raise StaleSaveError(
+                f"Session was modified by another request. Expected version {expected_version}, found {locked_session.version}."
+            )
 
         now = timezone.now()
         roster_items = roster_for(locked_session.section, locked_session.date, requesting_user=actor)
@@ -304,10 +329,12 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
 
         affected = len(records_to_create) + len(records_to_update)
 
+        locked_session.version += 1
         counts = compute_session_counts(locked_session)
         for k, v in counts.items():
             setattr(locked_session, k, v)
-        locked_session.save(update_fields=list(counts.keys()))
+        locked_session.save(update_fields=list(counts.keys()) + ['version'])
+        session.version = locked_session.version
 
         record_audit_event(
             actor=actor,
@@ -323,7 +350,7 @@ def mark_all(session: AttendanceSession, status: str, actor) -> int:
         return affected
 
 
-def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession, str]:
+def submit_session(session: AttendanceSession, actor, expected_version: Optional[int] = None) -> Tuple[AttendanceSession, str]:
     """Submit an attendance session per Section 4.5.
 
     Row-locks session.
@@ -335,6 +362,11 @@ def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession
         locked_session = AttendanceSession.objects.select_for_update().get(pk=session.pk)
         if locked_session.status == SessionStatus.SUBMITTED:
             return locked_session, "Attendance session has already been submitted."
+
+        if expected_version is not None and locked_session.version != int(expected_version):
+            raise StaleSaveError(
+                f"Session was modified by another request. Expected version {expected_version}, found {locked_session.version}."
+            )
 
         check_can_take_attendance(actor, locked_session.section, locked_session.date)
 
@@ -357,6 +389,7 @@ def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession
         is_class_teacher = (cta is not None and cta.staff.user_id == actor.id)
         on_behalf = not is_class_teacher
 
+        locked_session.version += 1
         for k, v in counts.items():
             setattr(locked_session, k, v)
 
@@ -364,7 +397,8 @@ def submit_session(session: AttendanceSession, actor) -> Tuple[AttendanceSession
         locked_session.submitted_by = actor
         locked_session.submitted_at = timezone.now()
         locked_session.on_behalf = on_behalf
-        locked_session.save()
+        locked_session.save(update_fields=list(counts.keys()) + ['version', 'status', 'submitted_by', 'submitted_at', 'on_behalf'])
+        session.version = locked_session.version
 
         record_audit_event(
             actor=actor,

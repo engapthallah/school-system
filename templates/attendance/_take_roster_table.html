@@ -25,4 +25,7 @@
 
 {% if counters %}
 {% include "attendance/_take_counters.html" %}
+{% if session %}
+<input type="hidden" id="session-version-input" name="version" value="{{ session.version }}" hx-swap-oob="true">
+{% endif %}
 {% endif %}

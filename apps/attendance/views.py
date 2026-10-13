@@ -45,7 +45,8 @@ from apps.attendance.services import (
     mark_student,
     mark_all,
     submit_session,
-    correct_record
+    correct_record,
+    StaleSaveError
 )
 from apps.timetable.models import TeachingDay
 
@@ -386,11 +387,15 @@ class MarkStudentHTMXView(View):
         student_id = request.POST.get('student_id')
         status = request.POST.get('status')
         note = request.POST.get('note', '').strip()
+        version_str = request.POST.get('version')
+        expected_version = int(version_str) if version_str and version_str.isdigit() else None
 
         student = get_object_or_404(Student, pk=student_id)
 
         try:
-            record = mark_student(session, student, status, note=note, actor=request.user)
+            record = mark_student(session, student, status, note=note, actor=request.user, expected_version=expected_version)
+        except StaleSaveError as e:
+            return HttpResponse(str(e), status=409)
         except (ValidationError, PermissionDenied) as e:
             msg = e.messages[0] if hasattr(e, 'messages') else str(e)
             return HttpResponse(msg, status=400)
@@ -445,8 +450,12 @@ class MarkAllHTMXView(View):
             return HttpResponse("Session is closed or submitted.", status=400)
 
         status = request.POST.get('status', AttendanceStatus.PRESENT)
+        version_str = request.POST.get('version')
+        expected_version = int(version_str) if version_str and version_str.isdigit() else None
         try:
-            mark_all(session, status, actor=request.user)
+            mark_all(session, status, actor=request.user, expected_version=expected_version)
+        except StaleSaveError as e:
+            return HttpResponse(str(e), status=409)
         except (ValidationError, PermissionDenied) as e:
             msg = e.messages[0] if hasattr(e, 'messages') else str(e)
             return HttpResponse(msg, status=400)
@@ -500,8 +509,12 @@ class RefreshRosterHTMXView(View):
         elif session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED):
             return HttpResponse("Session is closed or submitted.", status=400)
 
+        version_str = request.POST.get('version')
+        expected_version = int(version_str) if version_str and version_str.isdigit() else None
         try:
-            refresh_roster(session, actor=request.user)
+            refresh_roster(session, actor=request.user, expected_version=expected_version)
+        except StaleSaveError as e:
+            return HttpResponse(str(e), status=409)
         except (ValidationError, PermissionDenied) as e:
             msg = e.messages[0] if hasattr(e, 'messages') else str(e)
             return HttpResponse(msg, status=400)
@@ -548,8 +561,13 @@ class SubmitAttendanceView(View):
         session = AttendanceSession.objects.filter(section=section, date=target_date).first()
         if not session:
             return HttpResponse("Cannot submit an attendance register that has not been started.", status=400)
+
+        version_str = request.POST.get('version')
+        expected_version = int(version_str) if version_str and version_str.isdigit() else None
         try:
-            submit_session(session, actor=request.user)
+            submit_session(session, actor=request.user, expected_version=expected_version)
+        except StaleSaveError as e:
+            return HttpResponse(str(e), status=409)
         except (ValidationError, PermissionDenied) as e:
             msg = e.messages[0] if hasattr(e, 'messages') else str(e)
             return HttpResponse(msg, status=400)

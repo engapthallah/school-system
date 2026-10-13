@@ -122,6 +122,7 @@ class AttendanceSession(BaseModel):
     absent_count = models.PositiveIntegerField(default=0)
     late_count = models.PositiveIntegerField(default=0)
     excused_count = models.PositiveIntegerField(default=0)
+    version = models.PositiveIntegerField(default=1)
 
     class Meta:
         ordering = ['-date', 'section']

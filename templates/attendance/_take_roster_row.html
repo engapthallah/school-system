@@ -21,6 +21,7 @@
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
               hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
+              hx-include="#session-version-input"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "PRESENT", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
                      {% if record.status == 'PRESENT' %}bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
@@ -33,6 +34,7 @@
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
               hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
+              hx-include="#session-version-input"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "ABSENT", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
                      {% if record.status == 'ABSENT' %}bg-rose-600 text-white shadow-sm ring-2 ring-rose-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
@@ -45,6 +47,7 @@
               hx-post="{% url 'attendance:mark_student' section_id=section.id date_str=target_date|date:'Y-m-d' %}"
               hx-target="#row-{{ record.student.id }}"
               hx-swap="outerHTML"
+              hx-include="#session-version-input"
               hx-vals='{"student_id": "{{ record.student.id }}", "status": "LATE", "note": ""}'
               class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5
                      {% if record.status == 'LATE' %}bg-amber-600 text-white shadow-sm ring-2 ring-amber-400/50{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700{% endif %}">
@@ -76,7 +79,7 @@
                 hx-target="#row-{{ record.student.id }}"
                 hx-swap="outerHTML"
                 hx-vals='{"student_id": "{{ record.student.id }}", "status": "EXCUSED"}'
-                hx-include="#note-input-{{ record.student.id }}"
+                hx-include="#session-version-input, #note-input-{{ record.student.id }}"
                 onclick="this.setAttribute('hx-vals', JSON.stringify({student_id: '{{ record.student.id }}', status: 'EXCUSED', note: document.getElementById('note-input-{{ record.student.id }}').value}))"
                 class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-lg transition">
           Save Excused
@@ -128,4 +131,7 @@
 
 {% if counters %}
 {% include "attendance/_take_counters.html" %}
+{% if session %}
+<input type="hidden" id="session-version-input" name="version" value="{{ session.version }}" hx-swap-oob="true">
+{% endif %}
 {% endif %}
