@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     'apps.staff.apps.StaffConfig',
     'apps.timetable.apps.TimetableConfig',
     'apps.attendance.apps.AttendanceConfig',
+    'apps.grading.apps.GradingConfig',
 ]
 
 # Phase 1 / Phase 2 Configuration Defaults
@@ -47,6 +48,9 @@ STAFF_ATTENDANCE_HEAD_TEACHER_EDIT_DAYS = config('STAFF_ATTENDANCE_HEAD_TEACHER_
 STAFF_ATTENDANCE_CONSECUTIVE_ABSENCE_ALERT = config('STAFF_ATTENDANCE_CONSECUTIVE_ABSENCE_ALERT', default=3, cast=int)
 STAFF_ATTENDANCE_LOW_RATE_PERCENT = config('STAFF_ATTENDANCE_LOW_RATE_PERCENT', default=90, cast=int)
 STAFF_ATTENDANCE_LATE_ALERT_COUNT = config('STAFF_ATTENDANCE_LATE_ALERT_COUNT', default=5, cast=int)
+
+# Grading Configuration (Stage 9)
+GRADING_CORRECTION_WINDOW_DAYS = config('GRADING_CORRECTION_WINDOW_DAYS', default=3, cast=int)
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
