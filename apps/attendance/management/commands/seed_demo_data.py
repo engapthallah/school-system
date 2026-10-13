@@ -55,19 +55,24 @@ class Command(BaseCommand):
         if options.get('remove'):
             self.stdout.write(self.style.MIGRATE_HEADING("Removing demo attendance data..."))
             with transaction.atomic():
-                # 1. Delete AttendanceRecords and AttendanceSessions in demo year
                 demo_years = AcademicYear.objects.filter(name="2026-2027 Demo")
+                # 1. Delete AttendanceRecords and AttendanceSessions in demo year
+                AttendanceRecord.objects.filter(session__academic_year__in=demo_years).delete()
                 sessions_deleted, _ = AttendanceSession.objects.filter(academic_year__in=demo_years).delete()
 
-                # 2. Delete demo students and enrollments
+                # 2. Delete teacher assignments
+                ClassTeacherAssignment.objects.filter(academic_year__in=demo_years).delete()
+                SubjectTeacherAssignment.objects.filter(section__academic_year__in=demo_years).delete()
+
+                # 3. Delete demo enrollments and students
+                Enrollment.objects.filter(academic_year__in=demo_years).delete()
                 students_deleted, _ = Student.objects.filter(admission_number__startswith="DEMO-ADM-").delete()
 
-                # 3. Delete demo teacher assignments & staff & users
-                demo_staff = StaffMember.objects.filter(staff_number__startswith="DEMO-STF-")
-                demo_staff.delete()
+                # 4. Delete demo staff and users
+                StaffMember.objects.filter(staff_number__startswith="DEMO-STF-").delete()
                 users_deleted, _ = User.objects.filter(phone_number__startswith="+2526190000").delete()
 
-                # 4. Delete demo sections & demo year
+                # 5. Delete demo sections & demo year
                 sections_deleted, _ = Section.objects.filter(academic_year__in=demo_years).delete()
                 years_deleted, _ = demo_years.delete()
 
