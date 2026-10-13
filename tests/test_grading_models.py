@@ -920,3 +920,168 @@ def test_snapshot_constraints_enforcement(grading_base_data):
                 version=1,  # Duplicate version 1
                 is_current=True
             )
+
+
+@pytest.mark.django_db
+def test_assessment_component_unique_name_per_structure(grading_base_data):
+    """Asserts unique_component_name_per_structure rejects duplicate component names."""
+    data = grading_base_data
+    structure = AssessmentStructure.objects.create(
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level']
+    )
+    AssessmentComponent.objects.create(
+        structure=structure,
+        name='Quiz & Tests',
+        kind=ComponentKind.QUIZ,
+        weight=Decimal('20.0'),
+        order=1
+    )
+    with pytest.raises(IntegrityError, match='unique_component_name_per_structure'):
+        with transaction.atomic():
+            AssessmentComponent.objects.create(
+                structure=structure,
+                name='Quiz & Tests',
+                kind=ComponentKind.CLASS_WORK,
+                weight=Decimal('20.0'),
+                order=2
+            )
+
+
+@pytest.mark.django_db
+def test_grade_band_score_range_and_bounds_valid_constraints(grading_base_data):
+    """Asserts grade_band_score_range and grade_band_bounds_valid CheckConstraints."""
+    scale = GradeScale.objects.create(
+        academic_year=grading_base_data['academic_year'],
+        name='Score Range Test Scale',
+        pass_mark=Decimal('50.0')
+    )
+    # min_score < 0 fails
+    with pytest.raises(IntegrityError, match='grade_band_score_range'):
+        with transaction.atomic():
+            GradeBand.objects.create(
+                scale=scale,
+                letter='Neg',
+                min_score=Decimal('-1.0'),
+                max_score=Decimal('50.0'),
+                bounds='[)',
+                order=1
+            )
+
+    # max_score > 100 fails
+    with pytest.raises(IntegrityError, match='grade_band_score_range'):
+        with transaction.atomic():
+            GradeBand.objects.create(
+                scale=scale,
+                letter='Over',
+                min_score=Decimal('90.0'),
+                max_score=Decimal('105.0'),
+                bounds='[)',
+                order=2
+            )
+
+    # invalid bounds string fails
+    with pytest.raises(IntegrityError, match='grade_band_bounds_valid'):
+        with transaction.atomic():
+            GradeBand.objects.create(
+                scale=scale,
+                letter='BadBounds',
+                min_score=Decimal('10.0'),
+                max_score=Decimal('20.0'),
+                bounds='(]',
+                order=3
+            )
+
+
+@pytest.mark.django_db
+def test_student_score_status_valid_and_non_negative(grading_base_data, assessment_item_setup):
+    """Asserts studentscore_status_valid and studentscore_raw_score_non_negative CheckConstraints."""
+    item = assessment_item_setup
+    student = grading_base_data['student']
+    sec = grading_base_data['section']
+
+    # Invalid status fails
+    with pytest.raises(IntegrityError, match='studentscore_status_valid'):
+        with transaction.atomic():
+            StudentScore.objects.create(
+                student=student,
+                assessment_item=item,
+                entered_in_section=sec,
+                status='INVALID',
+                raw_score=None
+            )
+
+    # Negative raw score fails
+    with pytest.raises(IntegrityError, match='studentscore_raw_score_non_negative'):
+        with transaction.atomic():
+            StudentScore.objects.create(
+                student=student,
+                assessment_item=item,
+                entered_in_section=sec,
+                status=ScoreStatus.SCORED,
+                raw_score=Decimal('-5.0')
+            )
+
+
+@pytest.mark.django_db
+def test_termgradesnapshot_status_valid(grading_base_data):
+    """Asserts termgradesnapshot_status_valid CheckConstraint rejects invalid snapshot status."""
+    data = grading_base_data
+    with pytest.raises(IntegrityError, match='termgradesnapshot_status_valid'):
+        with transaction.atomic():
+            TermGradeSnapshot.objects.create(
+                student=data['student'],
+                subject=data['subject'],
+                academic_year=data['academic_year'],
+                term=data['term'],
+                grade_level=data['grade_level'],
+                section=data['section'],
+                status='INVALID',
+                final_numeric_score=None,
+                final_letter_grade='',
+                scale_snapshot={},
+                weights_snapshot={},
+                version=1,
+                is_current=True
+            )
+
+
+@pytest.mark.django_db
+def test_snapshot_supersede_raises_error_when_no_row_updated(grading_base_data):
+    """
+    Asserts snapshot.supersede() raises ValueError when no row was updated
+    (e.g. already inactive) and does NOT mutate self.is_current.
+    """
+    data = grading_base_data
+    snap = TermGradeSnapshot.objects.create(
+        student=data['student'],
+        subject=data['subject'],
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level'],
+        section=data['section'],
+        status=SnapshotStatus.COMPLETE,
+        final_numeric_score=Decimal('90.0'),
+        final_letter_grade='A',
+        scale_snapshot={'bands': []},
+        weights_snapshot={'components': []},
+        version=1,
+        is_current=True,
+        locked_by=data['user']
+    )
+    # First supersede succeeds
+    snap.supersede()
+    assert snap.is_current is False
+
+    # Second supersede on already inactive snapshot must raise ValueError
+    with pytest.raises(ValueError, match="already inactive"):
+        snap.supersede()
+
+    # Unsaved instance supersede must raise ValueError
+    unsaved = TermGradeSnapshot()
+    unsaved.is_current = True
+    with pytest.raises(ValueError, match="not found or already superseded"):
+        unsaved.supersede()
+    assert unsaved.is_current is True  # is_current is NOT changed on failure
+

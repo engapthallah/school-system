@@ -65,6 +65,10 @@ class PermissionCode:
     STUDENT_AUDIT_VIEW = 'students.audit_view'
     STUDENT_REPORTS_VIEW = 'students.reports_view'
 
+    # Grading Permissions (Stage 9 Step 3)
+    GRADES_CONFIGURE = 'grades.configure'
+    GRADES_OVERRIDE = 'grades.override'
+
 
 ROLE_PERMISSIONS = {
     RoleCode.ADMIN: ['*'],
@@ -79,6 +83,7 @@ ROLE_PERMISSIONS = {
         'staff_attendance.export', 'staff_attendance.view_notes', 'staff_attendance.configure_special_day',
         'students.lifecycle_manage', 'students.withdraw', 'students.graduate', 'students.reinstate',
         'students.transfer', 'students.audit_view', 'students.reports_view',
+        'grades.configure', 'grades.override',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
