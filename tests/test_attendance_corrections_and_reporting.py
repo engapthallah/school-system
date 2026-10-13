@@ -9,7 +9,6 @@ from apps.academics.services import can_archive_entity
 from apps.attendance.models import (
     AttendanceSession,
     AttendanceRecord,
-    AttendanceCorrection,
     AttendanceStatus,
     SessionStatus,
     SchoolClosure,
@@ -25,6 +24,7 @@ from apps.attendance.selectors import (
 )
 from apps.attendance.services import (
     open_session,
+    mark_student,
     submit_session,
     correct_record,
 )
@@ -157,9 +157,10 @@ def test_correct_record_workflow(reporting_setup, monkeypatch):
     monkeypatch.setattr('apps.attendance.services.get_today', lambda: today)
 
     session = open_session(section, today, actor=ct_user)
+    record = mark_student(session, s1, AttendanceStatus.PRESENT, '', ct_user)
+    mark_student(session, reporting_setup['s2'], AttendanceStatus.PRESENT, '', ct_user)
     submit_session(session, actor=ct_user)
 
-    record = AttendanceRecord.objects.get(session=session, student=s1)
     assert record.status == AttendanceStatus.PRESENT
 
     # 1. Blank reason rejected
@@ -173,11 +174,14 @@ def test_correct_record_workflow(reporting_setup, monkeypatch):
 
     # 3. Class teacher corrects within edit window succeeds
     corr = correct_record(record, AttendanceStatus.ABSENT, '', 'Came late then went home sick', actor=ct_user)
-    assert corr.id is not None
-    assert corr.old_status == AttendanceStatus.PRESENT
-    assert corr.new_status == AttendanceStatus.ABSENT
-    assert corr.reason == 'Came late then went home sick'
-    assert corr.actor == ct_user
+    assert corr.id == record.id
+    assert corr.status == AttendanceStatus.ABSENT
+
+    audit = AuditEvent.objects.filter(event_type="attendance.record_corrected", object_id=str(record.id)).latest('timestamp')
+    assert audit.metadata['old_status'] == AttendanceStatus.PRESENT
+    assert audit.metadata['new_status'] == AttendanceStatus.ABSENT
+    assert audit.metadata['reason'] == 'Came late then went home sick'
+    assert audit.actor == ct_user
 
     record.refresh_from_db()
     assert record.status == AttendanceStatus.ABSENT
@@ -195,7 +199,9 @@ def test_correct_record_workflow(reporting_setup, monkeypatch):
 
     # 5. Admin can correct outside teacher edit window
     corr_admin = correct_record(record, AttendanceStatus.PRESENT, '', 'Principal review override', actor=admin_user)
-    assert corr_admin.actor == admin_user
+    assert corr_admin.status == AttendanceStatus.PRESENT
+    audit_admin = AuditEvent.objects.filter(event_type="attendance.record_corrected", object_id=str(record.id)).latest('timestamp')
+    assert audit_admin.actor == admin_user
     record.refresh_from_db()
     assert record.status == AttendanceStatus.PRESENT
 
@@ -224,7 +230,9 @@ def test_school_day_dashboard_and_section_day_view(reporting_setup, monkeypatch)
     sec_map2 = {item['section'].id: item for item in dash2['sections']}
     assert sec_map2[section.id]['state'] == 'DRAFT'
 
-    # Submit session -> state becomes SUBMITTED
+    # Mark all students PRESENT and submit -> state becomes SUBMITTED
+    mark_student(sess, reporting_setup['s1'], AttendanceStatus.PRESENT, '', ct_user)
+    mark_student(sess, reporting_setup['s2'], AttendanceStatus.PRESENT, '', ct_user)
     submit_session(sess, actor=ct_user)
     dash3 = school_day_dashboard(today)
     sec_map3 = {item['section'].id: item for item in dash3['sections']}
@@ -268,14 +276,15 @@ def test_section_range_summary_and_rate_definition(reporting_setup, monkeypatch)
 
     sess1 = open_session(section, d1, actor=ct_user)
     # s1 PRESENT, s2 ABSENT
-    AttendanceRecord.objects.filter(session=sess1, student=s2).update(status=AttendanceStatus.ABSENT)
+    mark_student(sess1, s1, AttendanceStatus.PRESENT, '', ct_user)
+    mark_student(sess1, s2, AttendanceStatus.ABSENT, '', ct_user)
     submit_session(sess1, actor=ct_user)
 
     d2 = datetime.date(2026, 10, 6)
     sess2 = open_session(section, d2, actor=ct_user)
     # s1 LATE, s2 EXCUSED
-    AttendanceRecord.objects.filter(session=sess2, student=s1).update(status=AttendanceStatus.LATE)
-    AttendanceRecord.objects.filter(session=sess2, student=s2).update(status=AttendanceStatus.EXCUSED, note='Doctor note')
+    mark_student(sess2, s1, AttendanceStatus.LATE, '', ct_user)
+    mark_student(sess2, s2, AttendanceStatus.EXCUSED, 'Doctor note', ct_user)
     submit_session(sess2, actor=ct_user)
 
     summary = section_range_summary(section, d1, d2)
@@ -307,9 +316,9 @@ def test_concerns_consecutive_absences_and_low_rate(reporting_setup, monkeypatch
     for day in days:
         sess = open_session(section, day, actor=ct_user)
         # s1: ABSENT on all 3 days
-        AttendanceRecord.objects.filter(session=sess, student=s1).update(status=AttendanceStatus.ABSENT)
+        mark_student(sess, s1, AttendanceStatus.ABSENT, '', ct_user)
         # s2: PRESENT on all 3 days
-        AttendanceRecord.objects.filter(session=sess, student=s2).update(status=AttendanceStatus.PRESENT)
+        mark_student(sess, s2, AttendanceStatus.PRESENT, '', ct_user)
         submit_session(sess, actor=ct_user)
 
     # Concerns check

@@ -10,9 +10,9 @@ from apps.staff.models import StaffMember, Position, ClassTeacherAssignment, Sub
 from apps.students.models import Student, Enrollment, Guardian, StudentGuardian
 from apps.attendance.models import (
     AttendanceStatus, SessionStatus, SchoolClosure,
-    AttendanceSession, AttendanceRecord, AttendanceCorrection
+    AttendanceSession, AttendanceRecord
 )
-from apps.attendance.services import open_session, submit_session, create_closure
+from apps.attendance.services import open_session, mark_student, submit_session, create_closure
 from apps.core.models import AuditEvent
 
 
@@ -194,15 +194,13 @@ def test_take_attendance_page_and_marking(test_setup, monkeypatch):
 
     take_url = reverse('attendance:take', kwargs={'section_id': sec.id, 'date_str': test_date.isoformat()})
 
-    # Assigned teacher accesses take page -> 200, auto-opens session
+    # Assigned teacher accesses take page -> 200, NO writes on GET (Step 4)
     client.force_login(test_setup['teacher_user'])
     resp = client.get(take_url)
     assert resp.status_code == 200
-    assert AttendanceSession.objects.filter(section=sec, date=test_date).exists()
-    session = AttendanceSession.objects.get(section=sec, date=test_date)
-    assert session.records.count() == 2
+    assert not AttendanceSession.objects.filter(section=sec, date=test_date).exists()
 
-    # HTMX Mark single student ABSENT
+    # HTMX Mark single student ABSENT -> lazily creates session on first tap
     mark_url = reverse('attendance:mark_student', kwargs={'section_id': sec.id, 'date_str': test_date.isoformat()})
     resp = client.post(mark_url, {
         'student_id': str(test_setup['student1'].id),
@@ -210,7 +208,7 @@ def test_take_attendance_page_and_marking(test_setup, monkeypatch):
         'note': ''
     }, HTTP_HX_REQUEST='true')
     assert resp.status_code == 200
-    session.refresh_from_db()
+    session = AttendanceSession.objects.get(section=sec, date=test_date)
     rec1 = session.records.get(student=test_setup['student1'])
     assert rec1.status == AttendanceStatus.ABSENT
 
@@ -265,8 +263,8 @@ def test_corrections_workflow(test_setup, monkeypatch):
     monkeypatch.setattr('apps.core.clock.get_today', lambda: test_date)
 
     session = open_session(sec, test_date, test_setup['teacher_user'])
+    rec = mark_student(session, test_setup['student1'], AttendanceStatus.PRESENT, '', test_setup['teacher_user'])
     submit_session(session, test_setup['teacher_user'])
-    rec = session.records.first()
 
     correct_url = reverse('attendance:correct_record', kwargs={'record_id': rec.id})
 
@@ -280,7 +278,7 @@ def test_corrections_workflow(test_setup, monkeypatch):
     assert resp.status_code == 200
     rec.refresh_from_db()
     assert rec.status == AttendanceStatus.ABSENT
-    assert AttendanceCorrection.objects.filter(record=rec).count() == 1
+    assert AuditEvent.objects.filter(event_type="attendance.record_corrected", object_id=str(rec.id)).count() == 1
 
     # Missing reason fails
     resp = client.post(correct_url, {

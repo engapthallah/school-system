@@ -13,13 +13,11 @@ from apps.attendance.admin import (
     SchoolClosureAdmin,
     AttendanceSessionAdmin,
     AttendanceRecordAdmin,
-    AttendanceCorrectionAdmin,
 )
 from apps.attendance.models import (
     SchoolClosure,
     AttendanceSession,
     AttendanceRecord,
-    AttendanceCorrection,
     AttendanceStatus,
     SessionStatus,
 )
@@ -106,9 +104,9 @@ def test_attendance_session_unique_section_date(test_setup):
         section=section,
         date=session_date,
         opened_by=user,
-        status=SessionStatus.OPEN
+        status=SessionStatus.DRAFT
     )
-    assert session.status == SessionStatus.OPEN
+    assert session.status == SessionStatus.DRAFT
     assert session.roster_count == 0
 
     with pytest.raises(IntegrityError):
@@ -117,7 +115,7 @@ def test_attendance_session_unique_section_date(test_setup):
                 section=section,
                 date=session_date,
                 opened_by=user,
-                status=SessionStatus.OPEN
+                status=SessionStatus.DRAFT
             )
 
 
@@ -151,69 +149,6 @@ def test_attendance_record_unique_session_student(test_setup):
             )
 
 
-def test_attendance_correction_append_only_and_db_trigger(test_setup):
-    user = test_setup['user']
-    section = test_setup['section']
-    student = test_setup['student']
-    session = AttendanceSession.objects.create(
-        section=section,
-        date=datetime.date(2026, 10, 5),
-        opened_by=user
-    )
-    rec = AttendanceRecord.objects.create(
-        session=session,
-        student=student,
-        status=AttendanceStatus.PRESENT,
-        marked_by=user
-    )
-
-    corr = AttendanceCorrection.objects.create(
-        record=rec,
-        old_status=AttendanceStatus.PRESENT,
-        new_status=AttendanceStatus.ABSENT,
-        reason='Student arrived then left sick',
-        actor=user
-    )
-    assert corr.id is not None
-
-    # 1. save() on existing row raises PermissionError
-    with pytest.raises(PermissionError):
-        corr.reason = 'Changed reason'
-        corr.save()
-
-    # 2. delete() raises PermissionError
-    with pytest.raises(PermissionError):
-        corr.delete()
-
-    # 3. queryset.update() raises DatabaseError via DB trigger
-    with pytest.raises(DatabaseError):
-        with transaction.atomic():
-            AttendanceCorrection.objects.filter(id=corr.id).update(reason='Bulk update')
-
-    # 4. queryset.delete() raises DatabaseError via DB trigger
-    with pytest.raises(DatabaseError):
-        with transaction.atomic():
-            AttendanceCorrection.objects.filter(id=corr.id).delete()
-
-    # 5. Raw SQL UPDATE raises DatabaseError
-    with pytest.raises(DatabaseError):
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE attendance_attendancecorrection SET reason = 'SQL UPDATE' WHERE id = %s",
-                    [str(corr.id)]
-                )
-
-    # 6. Raw SQL DELETE raises DatabaseError
-    with pytest.raises(DatabaseError):
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "DELETE FROM attendance_attendancecorrection WHERE id = %s",
-                    [str(corr.id)]
-                )
-
-
 def test_migration_order_attendance_0002_trigger():
     loader = MigrationLoader(connection)
     att_0002_key = ('attendance', '0002_append_only_triggers')
@@ -242,7 +177,6 @@ def test_attendance_admin_read_only(rf, test_setup):
         SchoolClosureAdmin(SchoolClosure, site),
         AttendanceSessionAdmin(AttendanceSession, site),
         AttendanceRecordAdmin(AttendanceRecord, site),
-        AttendanceCorrectionAdmin(AttendanceCorrection, site),
     ]
 
     for model_admin in admins:

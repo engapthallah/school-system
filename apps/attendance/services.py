@@ -422,7 +422,8 @@ def correct_record(
     new_status: str,
     new_note: str,
     reason: str,
-    actor
+    actor,
+    new_arrival_time=None
 ):
     """Correct an existing attendance record per Section 4.6.
 
@@ -448,7 +449,7 @@ def correct_record(
         raise ValidationError("Excused attendance requires an explanatory note.")
 
     # A correction that changes nothing is rejected
-    if record.status == new_status and (record.note or '').strip() == new_note_clean:
+    if record.status == new_status and (record.note or '').strip() == new_note_clean and (new_arrival_time is None or record.arrival_time == new_arrival_time):
         raise ValidationError("Correction rejected: no change made to status or note.")
 
     session = record.session
@@ -485,10 +486,15 @@ def correct_record(
 
         old_status = locked_record.status
         old_note = locked_record.note
+        old_arrival_time = locked_record.arrival_time
 
         locked_record.status = new_status
         locked_record.note = new_note_clean
-        locked_record.save(update_fields=['status', 'note', 'updated_at'])
+        update_fields = ['status', 'note', 'updated_at']
+        if new_arrival_time is not None:
+            locked_record.arrival_time = new_arrival_time
+            update_fields.append('arrival_time')
+        locked_record.save(update_fields=update_fields)
 
         counts = compute_session_counts(locked_session)
         for k, v in counts.items():
@@ -505,6 +511,10 @@ def correct_record(
                 "student_id": str(locked_record.student_id),
                 "old_status": old_status,
                 "new_status": new_status,
+                "old_note": old_note,
+                "new_note": new_note_clean,
+                "old_arrival_time": str(old_arrival_time) if old_arrival_time else None,
+                "new_arrival_time": str(locked_record.arrival_time) if locked_record.arrival_time else None,
                 "reason": reason,
                 **counts
             }
