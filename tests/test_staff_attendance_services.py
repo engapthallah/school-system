@@ -269,7 +269,7 @@ def test_submit_staff_session_validation(service_setup):
 
     # Submit succeeds
     submitted_sess = submit_staff_session(session, admin_user)
-    assert submitted_sess.status == SessionStatus.SUBMITTED
+    assert submitted_sess.status == StaffSessionStatus.SUBMITTED
     assert submitted_sess.submitted_by == admin_user
     assert submitted_sess.submitted_at is not None
     assert submitted_sess.present_count == 1

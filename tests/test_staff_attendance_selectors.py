@@ -9,6 +9,7 @@ from apps.academics.models import AcademicYear, GradeLevel, Section, Shift
 from apps.attendance.models import (
     SchoolClosure,
     SessionStatus,
+    StaffSessionStatus,
     StaffAttendanceSession,
     StaffAttendanceStatus,
     AttendanceSession,
@@ -298,7 +299,7 @@ def test_staff_expected_dates(selector_setup, monkeypatch):
     StaffAttendanceSession.objects.create(
         date=datetime.date(2026, 10, 10),
         shift=morning,
-        status=SessionStatus.SUBMITTED,
+        status=StaffSessionStatus.SUBMITTED,
         is_special_day=True,
         special_day_reason='Saturday Workshop',
         opened_by=user
@@ -349,7 +350,7 @@ def test_closure_service_rejects_conflicting_staff_and_student_sessions(selector
     StaffAttendanceSession.objects.create(
         shift=morning,
         date=datetime.date(2026, 10, 7),
-        status=SessionStatus.SUBMITTED,
+        status=StaffSessionStatus.SUBMITTED,
         opened_by=user
     )
 
