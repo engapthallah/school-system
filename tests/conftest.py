@@ -15,6 +15,15 @@ def guard_postgresql_only(django_db_setup, django_db_blocker):
             pytest.exit(f"Test session aborted: Database vendor must be PostgreSQL (found {connection.vendor})", returncode=1)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def fast_hasher_for_tests():
+    """Use fast password hasher during tests only to avoid CPU-bound PBKDF2 bottlenecks."""
+    from django.conf import settings
+    settings.PASSWORD_HASHERS = [
+        'django.contrib.auth.hashers.MD5PasswordHasher',
+    ]
+
+
 @pytest.fixture(autouse=True)
 def enable_db_access_for_all_tests(db):
     """Enable database access for all pytest cases."""
