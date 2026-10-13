@@ -720,6 +720,24 @@ def test_snapshot_supersede_method_succeeds(grading_base_data):
     s_ex.supersede()
     assert not s_ex.is_current
 
+    s_ex_v2 = TermGradeSnapshot.objects.create(
+        student=student_ex,
+        subject=data['subject'],
+        academic_year=data['academic_year'],
+        term=data['term'],
+        grade_level=data['grade_level'],
+        section=data['section'],
+        status=SnapshotStatus.COMPLETE,
+        final_numeric_score=Decimal('75.0'),
+        final_letter_grade='C',
+        scale_snapshot=scale_json,
+        weights_snapshot=weights_json,
+        version=2,
+        is_current=True,
+        locked_by=data['user']
+    )
+    assert s_ex_v2.version == 2
+
 
 @pytest.mark.django_db
 def test_snapshot_save_method_raises_permission_error(grading_base_data):
