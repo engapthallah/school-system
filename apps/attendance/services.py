@@ -499,7 +499,7 @@ def create_closure(
     reason = reason.strip()
 
     conflicts_qs = AttendanceSession.objects.filter(
-        status=SessionStatus.SUBMITTED,
+        status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED],
         date__gte=start_date,
         date__lte=end_date
     )
@@ -583,7 +583,7 @@ def update_closure(
 
     if new_start != closure.start_date or new_end != closure.end_date or new_shift != closure.shift:
         conflicts_qs = AttendanceSession.objects.filter(
-            status=SessionStatus.SUBMITTED,
+            status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED],
             date__gte=new_start,
             date__lte=new_end
         )

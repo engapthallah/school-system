@@ -137,6 +137,9 @@ def expected_dates(section: Section, start: Optional[datetime.date] = None, end:
     if end:
         effective_end = min(effective_end, end)
 
+    effective_start = max(effective_start, year.start_date)
+    effective_end = min(effective_end, today, year.end_date)
+
     if effective_start > effective_end:
         return []
 
@@ -267,7 +270,7 @@ def section_day_view(section: Section, date: datetime.date, requesting_user=None
     elif not session:
         state = 'NOT_STARTED' if class_teacher else 'NO_CLASS_TEACHER'
     else:
-        state = 'SUBMITTED' if session.status == SessionStatus.SUBMITTED else 'DRAFT'
+        state = 'LOCKED' if session.status == SessionStatus.LOCKED else ('SUBMITTED' if session.status == SessionStatus.SUBMITTED else 'DRAFT')
 
     roster = roster_for(section, date, requesting_user=requesting_user)
 
@@ -285,7 +288,7 @@ def section_day_view(section: Section, date: datetime.date, requesting_user=None
         excused_count = 0
 
     tot_marked = present_count + late_count + absent_count + excused_count
-    present_pct = round(((present_count + late_count) / tot_marked) * 100, 1) if (session and session.status == SessionStatus.SUBMITTED and tot_marked > 0) else None
+    present_pct = round(((present_count + late_count) / tot_marked) * 100, 1) if (session and session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED) and tot_marked > 0) else None
 
     return {
         'section': section,
@@ -371,7 +374,7 @@ def school_day_dashboard(date: datetime.date, shift=None) -> Dict[str, Any]:
         elif not session:
             state = 'NOT_STARTED' if ct else 'NO_CLASS_TEACHER'
         else:
-            state = 'SUBMITTED' if session.status == SessionStatus.SUBMITTED else 'DRAFT'
+            state = 'LOCKED' if session.status == SessionStatus.LOCKED else ('SUBMITTED' if session.status == SessionStatus.SUBMITTED else 'DRAFT')
 
         if session:
             r_count = session.roster_count
@@ -387,7 +390,7 @@ def school_day_dashboard(date: datetime.date, shift=None) -> Dict[str, Any]:
             e_count = 0
 
         tot_marked = p_count + l_count + a_count + e_count
-        present_pct = round(((p_count + l_count) / tot_marked) * 100, 1) if (session and session.status == SessionStatus.SUBMITTED and tot_marked > 0) else None
+        present_pct = round(((p_count + l_count) / tot_marked) * 100, 1) if (session and session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED) and tot_marked > 0) else None
 
         sec_data = {
             'section': sec,
@@ -406,7 +409,7 @@ def school_day_dashboard(date: datetime.date, shift=None) -> Dict[str, Any]:
         # Track expected / missing
         if is_teaching and not is_closed:
             total_expected_sections += 1
-            if state == 'SUBMITTED':
+            if state in ('SUBMITTED', 'LOCKED'):
                 total_submitted_sections += 1
                 school_roster += r_count
                 school_present += p_count
@@ -436,7 +439,7 @@ def school_day_dashboard(date: datetime.date, shift=None) -> Dict[str, Any]:
             }
         gt = grade_totals[grade_key]
         gt['sections_count'] += 1
-        if state == 'SUBMITTED':
+        if state in ('SUBMITTED', 'LOCKED'):
             gt['submitted_count'] += 1
             gt['present_count'] += p_count
             gt['late_count'] += l_count
@@ -459,7 +462,7 @@ def school_day_dashboard(date: datetime.date, shift=None) -> Dict[str, Any]:
             }
         st = shift_totals[shift_key]
         st['sections_count'] += 1
-        if state == 'SUBMITTED':
+        if state in ('SUBMITTED', 'LOCKED'):
             st['submitted_count'] += 1
             st['present_count'] += p_count
             st['late_count'] += l_count
@@ -573,14 +576,14 @@ def teacher_today(staff: StaffMember, date: datetime.date) -> Dict[str, Any]:
 def section_range_summary(section: Section, start: datetime.date, end: datetime.date) -> Dict[str, Any]:
     """Retrieve summary of student attendance across a date range per Section 2.2 and 5.5.
 
-    Rate = (PRESENT + LATE) / (PRESENT + LATE + ABSENT + EXCUSED) over SUBMITTED sessions only.
+    Rate = (PRESENT + LATE) / (PRESENT + LATE + ABSENT + EXCUSED) over SUBMITTED/LOCKED sessions only.
     No sessions = None (not 0 and not 100).
     """
     exp_dates = expected_dates(section, start=start, end=end)
 
     submitted_sessions = list(AttendanceSession.objects.filter(
         section=section,
-        status=SessionStatus.SUBMITTED,
+        status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED],
         date__gte=start,
         date__lte=end
     ).order_by('date'))
@@ -604,8 +607,9 @@ def section_range_summary(section: Section, start: datetime.date, end: datetime.
 
     students = [e.student for e in enrollments]
     student_ids = [s.id for s in students]
+    enrollment_by_student = {e.student_id: e for e in enrollments}
 
-    # Aggregate counts per student across submitted sessions in one query
+    # Aggregate counts per student across submitted/locked sessions in one query
     raw_counts = AttendanceRecord.objects.filter(
         session__in=submitted_sessions,
         student_id__in=student_ids
@@ -630,13 +634,29 @@ def section_range_summary(section: Section, start: datetime.date, end: datetime.
         tot = p + l + a + e
         rate = round(((p + l) / tot) * 100, 1) if tot > 0 else None
 
+        enr = enrollment_by_student.get(s.id)
+        # Expected dates for this student: from enrollment start date, up to enrollment end date (if any)
+        s_exp_dates = [
+            d for d in exp_dates
+            if (enr is None or (d >= enr.start_date and (enr.end_date is None or d <= enr.end_date)))
+        ]
+        s_submitted_dates = [
+            d for d in submitted_dates
+            if (enr is None or (d >= enr.start_date and (enr.end_date is None or d <= enr.end_date)))
+        ]
+        s_missing_count = max(0, len(s_exp_dates) - len(s_submitted_dates))
+
         student_rows.append({
             'student': s,
+            'enrollment': enr,
             'present_count': p,
             'late_count': l,
             'absent_count': a,
             'excused_count': e,
             'total_sessions': tot,
+            'expected_days_count': len(s_exp_dates),
+            'submitted_days_count': len(s_submitted_dates),
+            'missing_days_count': s_missing_count,
             'rate': rate,
         })
 
@@ -646,6 +666,7 @@ def section_range_summary(section: Section, start: datetime.date, end: datetime.
         'end_date': end,
         'expected_days_count': len(exp_dates),
         'submitted_days_count': len(submitted_sessions),
+        'missing_days_count': len(not_submitted_dates),
         'expected_dates': exp_dates,
         'submitted_dates': sorted(list(submitted_dates)),
         'not_submitted_dates': not_submitted_dates,
@@ -664,7 +685,7 @@ def student_attendance_summary(
     """
     records_qs = AttendanceRecord.objects.filter(
         student=student,
-        session__status=SessionStatus.SUBMITTED
+        session__status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED]
     )
     if start:
         records_qs = records_qs.filter(session__date__gte=start)
@@ -708,7 +729,7 @@ def student_attendance(
 
     records_qs = AttendanceRecord.objects.filter(
         student=student,
-        session__status=SessionStatus.SUBMITTED
+        session__status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED]
     ).select_related('session__section').order_by('-session__date')
 
     if start:
@@ -771,7 +792,7 @@ def concerns(
     scoped_student_ids = list(student_enrollment_map.keys())
 
     records_qs = AttendanceRecord.objects.filter(
-        session__status=SessionStatus.SUBMITTED,
+        session__status__in=[SessionStatus.SUBMITTED, SessionStatus.LOCKED],
         student_id__in=scoped_student_ids
     ).select_related('session').order_by('student_id', 'session__date')
 

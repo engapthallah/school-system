@@ -321,7 +321,7 @@ class TakeAttendanceView(View):
         data = section_day_view(section, target_date, requesting_user=request.user)
         prev_date, next_date = get_surrounding_teaching_days(section, target_date)
 
-        is_submitted = (data['session'] and data['session'].status == SessionStatus.SUBMITTED)
+        is_submitted = (data['session'] and data['session'].status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED))
         can_correct = False
         if is_submitted:
             if request.user.is_superuser or user_has_permission(request.user, 'attendance.take_on_behalf'):
@@ -380,7 +380,7 @@ class MarkStudentHTMXView(View):
             except (ValidationError, PermissionDenied) as e:
                 msg = e.messages[0] if hasattr(e, 'messages') else str(e)
                 return HttpResponse(msg, status=400)
-        elif session.status == SessionStatus.SUBMITTED:
+        elif session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED):
             return HttpResponse("Session is closed or submitted.", status=400)
 
         student_id = request.POST.get('student_id')
@@ -441,7 +441,7 @@ class MarkAllHTMXView(View):
             except (ValidationError, PermissionDenied) as e:
                 msg = e.messages[0] if hasattr(e, 'messages') else str(e)
                 return HttpResponse(msg, status=400)
-        elif session.status == SessionStatus.SUBMITTED:
+        elif session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED):
             return HttpResponse("Session is closed or submitted.", status=400)
 
         status = request.POST.get('status', AttendanceStatus.PRESENT)
@@ -497,7 +497,7 @@ class RefreshRosterHTMXView(View):
             except (ValidationError, PermissionDenied) as e:
                 msg = e.messages[0] if hasattr(e, 'messages') else str(e)
                 return HttpResponse(msg, status=400)
-        elif session.status == SessionStatus.SUBMITTED:
+        elif session.status in (SessionStatus.SUBMITTED, SessionStatus.LOCKED):
             return HttpResponse("Session is closed or submitted.", status=400)
 
         try:
