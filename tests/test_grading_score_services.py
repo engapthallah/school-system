@@ -36,7 +36,7 @@ from apps.grading.score_services import (
     submit_sheet,
     reopen_sheet,
 )
-from apps.grading.services import save_assessment_items
+from apps.grading.services import save_assessment_items, save_assessment_structure
 from apps.staff.models import Position, StaffMember, StaffStatus, SubjectTeacherAssignment
 from apps.students.models import Enrollment, EnrollmentStatus, Student, StudentStatus
 
@@ -279,9 +279,11 @@ def test_override_session_lifecycle_and_validation(grading_score_env, school_clo
     )
     save_event = AuditEvent.objects.filter(event_type='grades.cell_override_save').first()
     assert save_event is not None
+    assert save_event.event_type == 'grades.cell_override_save'
     assert save_event.actor == env['u_admin']
-    assert save_event.metadata['after']['raw_score'] == '16.0'
-    assert save_event.metadata['after']['status'] == ScoreStatus.SCORED
+    assert save_event.metadata['before'] == {'status': None, 'raw_score': None}
+    assert save_event.metadata['after'] == {'status': ScoreStatus.SCORED, 'raw_score': '16.0'}
+    assert save_event.metadata['reason'] == 'Score fix'
     assert save_event.metadata['override_session_id'] == str(fresh_session)
 
 
@@ -520,7 +522,52 @@ def test_submit_sheet_missing_cells_and_happy_path(grading_score_env):
 
     event = AuditEvent.objects.filter(event_type='grades.sheet_submitted').first()
     assert event is not None
+    assert event.event_type == 'grades.sheet_submitted'
     assert event.actor == env['u_teacher']
+    assert event.metadata['before'] == {'status': SheetStatus.DRAFT, 'version': curr_v}
+    assert event.metadata['after'] == {'status': SheetStatus.SUBMITTED, 'version': curr_v + 1}
+    assert event.metadata['reason'] is None
+
+
+@pytest.mark.django_db
+def test_stale_submit_raises_stale_save_error(grading_score_env):
+    """Submitting a sheet with a mismatched expected_version raises StaleSaveError."""
+    env = grading_score_env
+    sheet = ScoreSheet.objects.create(
+        section=env['sec_a'], term=env['term'], subject=env['subject'], status=SheetStatus.DRAFT, version=1
+    )
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_q1'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_cw1'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_exam'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_q1'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_cw1'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_exam'], ScoreStatus.SCORED, Decimal('10.0'), '', env['u_teacher'])
+
+    sheet.refresh_from_db()
+    with pytest.raises(StaleSaveError, match="Score sheet version mismatch"):
+        submit_sheet(sheet, env['u_teacher'], expected_version=sheet.version - 1)
+
+
+@pytest.mark.django_db
+def test_submit_allowed_with_absent_exam(grading_score_env):
+    """Submitting a sheet is allowed when an exam item has status ABSENT (treated as complete)."""
+    env = grading_score_env
+    sheet = ScoreSheet.objects.create(
+        section=env['sec_a'], term=env['term'], subject=env['subject'], status=SheetStatus.DRAFT, version=1
+    )
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_q1'], ScoreStatus.SCORED, Decimal('15.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_cw1'], ScoreStatus.SCORED, Decimal('15.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s1'], env['item_exam'], ScoreStatus.ABSENT, None, '', env['u_teacher'])
+
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_q1'], ScoreStatus.SCORED, Decimal('15.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_cw1'], ScoreStatus.SCORED, Decimal('15.0'), '', env['u_teacher'])
+    save_score_cell(env['sec_a'], env['subject'], env['term'], env['s2'], env['item_exam'], ScoreStatus.SCORED, Decimal('50.0'), '', env['u_teacher'])
+
+    sheet.refresh_from_db()
+    sub = submit_sheet(sheet, env['u_teacher'], expected_version=sheet.version)
+    assert sub.status == SheetStatus.SUBMITTED
+    score = StudentScore.objects.get(student=env['s1'], assessment_item=env['item_exam'])
+    assert score.status == ScoreStatus.ABSENT
 
 
 @pytest.mark.django_db
@@ -556,8 +603,10 @@ def test_corrections_inside_and_outside_window(grading_score_env, school_clock):
     assert v == 6
     corr_event = AuditEvent.objects.filter(event_type='grades.score_corrected').first()
     assert corr_event is not None
-    assert corr_event.metadata['before']['raw_score'] == '14.0'
-    assert corr_event.metadata['after']['raw_score'] == '16.0'
+    assert corr_event.event_type == 'grades.score_corrected'
+    assert corr_event.actor == env['u_teacher']
+    assert corr_event.metadata['before'] == {'status': ScoreStatus.SCORED, 'raw_score': '14.0'}
+    assert corr_event.metadata['after'] == {'status': ScoreStatus.SCORED, 'raw_score': '16.0'}
     assert corr_event.metadata['reason'] == 'Teacher corrected grading error'
 
     # 3. Advance to day 3 boundary: still within window
@@ -814,3 +863,71 @@ def test_race_setup_edit_and_score_save_cannot_interleave(grading_score_env):
     score = StudentScore.objects.filter(student=env['s1'], assessment_item=item).first()
     if score and score.raw_score:
         assert score.raw_score <= item.max_score or 'score_saved' in thread_order
+
+
+@pytest.mark.django_db(transaction=True)
+def test_race_component_weight_change_and_score_save(grading_score_env):
+    """
+    Two threads:
+    Thread A: saves a score for an item.
+    Thread B: attempts to change component weights WITHOUT an override reason (reason=''),
+              which is only allowed when no scores exist.
+    Because both operations follow global lock order (locking AssessmentStructure),
+    they cannot interleave to allow scores to exist under a component weight change
+    that occurred without an override reason.
+    """
+    env = grading_score_env
+    structure = env['structure']
+    item = env['item_q1']
+
+    errors = []
+    thread_order = []
+
+    def score_save_task():
+        try:
+            save_score_cell(
+                env['sec_a'], env['subject'], env['term'], env['s1'], item,
+                ScoreStatus.SCORED, Decimal('15.0'), '', env['u_teacher']
+            )
+            thread_order.append('score_saved')
+        except Exception as e:
+            errors.append(('score', e))
+
+    def weight_change_task():
+        try:
+            # Change weights without reason: Quiz 30, CW 10, Exam 60
+            # If scores already exist, this MUST raise ValidationError (reason required)
+            save_assessment_structure(
+                term=env['term'],
+                grade_level=env['grade'],
+                components=[
+                    {'kind': ComponentKind.QUIZ, 'name': 'Quiz', 'weight': Decimal('30.00'), 'order': 1},
+                    {'kind': ComponentKind.CLASS_WORK, 'name': 'Class Work', 'weight': Decimal('10.00'), 'order': 2},
+                    {'kind': ComponentKind.EXAM, 'name': 'Exam', 'weight': Decimal('60.00'), 'order': 3},
+                ],
+                actor=env['u_ht'],
+                reason=''  # No reason provided!
+            )
+            thread_order.append('weights_changed')
+        except Exception as e:
+            errors.append(('weight', e))
+
+    t1 = threading.Thread(target=score_save_task)
+    t2 = threading.Thread(target=weight_change_task)
+
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    # If score save serialized first: weight change without reason was rejected with ValidationError.
+    # If weight change serialized first: weight change succeeded, and score save succeeded under new weights.
+    # IN NO CASE can both succeed with scores existing while weight change was processed without reason!
+    has_score = StudentScore.objects.filter(student=env['s1'], assessment_item=item).exists()
+    comp_quiz = AssessmentComponent.objects.get(structure=structure, kind=ComponentKind.QUIZ)
+    if has_score and comp_quiz.weight == Decimal('30.00'):
+        # Both succeeded: must mean weight change happened first!
+        assert thread_order == ['weights_changed', 'score_saved']
+    elif has_score:
+        # Score saved first, weight change without reason was rejected
+        assert any(e[0] == 'weight' and 'override reason is required' in str(e[1]) for e in errors), f"Errors was: {errors}, thread_order: {thread_order}"

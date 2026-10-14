@@ -3,7 +3,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import models, transaction, IntegrityError
+from django.db import models, transaction, IntegrityError, connection
 from django.utils import timezone
 
 from apps.accounts.permissions import PermissionCode, user_has_permission
@@ -214,9 +214,52 @@ def save_score_cell(section, subject, term, student, item, status, raw_score, re
 
     stripped_reason = (reason or '').strip()
 
+    structure = AssessmentStructure.objects.filter(
+        term=term, grade_level=section.grade_level
+    ).first()
+    if not structure:
+        raise ValidationError("Grading configuration incomplete: Assessment structure does not exist.")
+
     with transaction.atomic():
-        # Lock item row to prevent race with setup modifications
-        locked_item = AssessmentItem.objects.select_for_update(no_key=True).get(id=item.id)
+        # Global lock order 1: share-lock structure row
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM grading_assessmentstructure WHERE id = %s FOR SHARE",
+                [structure.id]
+            )
+
+        # Global lock order 2: lock or create ScoreSheet row
+        sheet = ScoreSheet.objects.select_for_update().filter(
+            section=section, term=term, subject=subject
+        ).first()
+
+        if not sheet:
+            problems = structure_readiness(structure, subject)
+            if problems:
+                raise ValidationError(f"Grading configuration incomplete: {'; '.join(problems)}")
+
+            # Create sheet with retry on unique race
+            try:
+                sheet = ScoreSheet.objects.create(
+                    section=section,
+                    term=term,
+                    subject=subject,
+                    status=SheetStatus.DRAFT
+                )
+            except IntegrityError:
+                sheet = ScoreSheet.objects.select_for_update().get(
+                    section=section,
+                    term=term,
+                    subject=subject
+                )
+
+        # Global lock order 3: share-lock item row
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM grading_assessmentitem WHERE id = %s FOR SHARE",
+                [item.id]
+            )
+        locked_item = AssessmentItem.objects.select_related('component').get(id=item.id)
 
         # Validate score inputs
         if status == ScoreStatus.SCORED:
@@ -243,38 +286,6 @@ def save_score_cell(section, subject, term, student, item, status, raw_score, re
 
         # Excusing an EXAM item requires the override path
         is_exam_excuse = (locked_item.component.kind == ComponentKind.EXAM and status == ScoreStatus.EXCUSED)
-
-        # Lock or create ScoreSheet
-        sheet = ScoreSheet.objects.select_for_update().filter(
-            section=section, term=term, subject=subject
-        ).first()
-
-        if not sheet:
-            structure = AssessmentStructure.objects.filter(
-                term=term, grade_level=section.grade_level
-            ).first()
-            if not structure:
-                raise ValidationError("Grading configuration incomplete: Assessment structure does not exist.")
-            problems = structure_readiness(structure, subject)
-            if problems:
-                raise ValidationError(f"Grading configuration incomplete: {'; '.join(problems)}")
-
-            # Create sheet with retry on unique race
-            try:
-                sheet = ScoreSheet.objects.create(
-                    section=section,
-                    term=term,
-                    subject=subject,
-                    status=SheetStatus.DRAFT
-                )
-            except IntegrityError:
-                sheet = ScoreSheet.objects.select_for_update().get(
-                    section=section,
-                    term=term,
-                    subject=subject
-                )
-            else:
-                sheet = ScoreSheet.objects.select_for_update().get(id=sheet.id)
 
         # Evaluate actor authorization
         today = timezone.localdate()
@@ -444,7 +455,20 @@ def submit_sheet(sheet, actor, expected_version):
     - Sets SUBMITTED status, submitted_at, submitted_by, version+1.
     - Writes audit event 'grades.sheet_submitted'.
     """
+    structure = AssessmentStructure.objects.filter(
+        term=sheet.term, grade_level=sheet.section.grade_level
+    ).first()
+
     with transaction.atomic():
+        # Global lock order 1: share-lock structure row
+        if structure:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM grading_assessmentstructure WHERE id = %s FOR SHARE",
+                    [structure.id]
+                )
+
+        # Global lock order 2: lock ScoreSheet row
         sheet = ScoreSheet.objects.select_for_update().get(id=sheet.id)
 
         # Check permissions
@@ -479,6 +503,7 @@ def submit_sheet(sheet, actor, expected_version):
             )
 
         now = timezone.now()
+        before_status = sheet.status
         sheet.status = SheetStatus.SUBMITTED
         sheet.submitted_at = now
         sheet.submitted_by = actor
@@ -495,6 +520,15 @@ def submit_sheet(sheet, actor, expected_version):
                 'sheet_id': str(sheet.pk),
                 'version': sheet.version,
                 'submitted_at': str(now),
+                'before': {
+                    'status': before_status,
+                    'version': expected_version,
+                },
+                'after': {
+                    'status': sheet.status,
+                    'version': sheet.version,
+                },
+                'reason': None,
             })
         )
 
@@ -516,7 +550,20 @@ def reopen_sheet(sheet, actor, reason, expected_version):
     if not stripped_reason:
         raise ValidationError("A reason is required to reopen a score sheet.")
 
+    structure = AssessmentStructure.objects.filter(
+        term=sheet.term, grade_level=sheet.section.grade_level
+    ).first()
+
     with transaction.atomic():
+        # Global lock order 1: share-lock structure row
+        if structure:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM grading_assessmentstructure WHERE id = %s FOR SHARE",
+                    [structure.id]
+                )
+
+        # Global lock order 2: lock ScoreSheet row
         sheet = ScoreSheet.objects.select_for_update().get(id=sheet.id)
 
         if sheet.status not in (SheetStatus.SUBMITTED, SheetStatus.LOCKED):

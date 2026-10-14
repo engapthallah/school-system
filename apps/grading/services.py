@@ -350,6 +350,9 @@ def save_assessment_items(structure: AssessmentStructure, subject, items: list[d
         raise ValidationError(f"Subject '{subject.name}' is not active.")
 
     with transaction.atomic():
+        # Global lock order 1: lock structure row
+        locked_structure = AssessmentStructure.objects.select_for_update().get(id=structure.id)
+
         # Validate all components belong to this structure
         structure_component_ids = set(structure.components.values_list('id', flat=True))
         for item in items:
@@ -368,10 +371,11 @@ def save_assessment_items(structure: AssessmentStructure, subject, items: list[d
                 raise ValidationError(f"Duplicate item name '{name}' under the same component.")
             names_per_comp[comp_id].add(name)
 
+        # Global lock order 3: lock item rows ordered by pk
         existing_items = list(AssessmentItem.objects.select_for_update().filter(
             component__structure=structure,
             subject=subject
-        ))
+        ).order_by('id'))
         existing_items_by_id = {i.id: i for i in existing_items}
 
         incoming_item_ids = {item['id'] for item in items if item.get('id')}
