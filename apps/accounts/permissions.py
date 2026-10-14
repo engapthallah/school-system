@@ -65,9 +65,11 @@ class PermissionCode:
     STUDENT_AUDIT_VIEW = 'students.audit_view'
     STUDENT_REPORTS_VIEW = 'students.reports_view'
 
-    # Grading Permissions (Stage 9 Step 3)
+    # Grading Permissions (Stage 9 Steps 3 & 4)
     GRADES_CONFIGURE = 'grades.configure'
     GRADES_OVERRIDE = 'grades.override'
+    GRADES_ENTER = 'grades.enter'
+    GRADES_VIEW = 'grades.view'
 
 
 ROLE_PERMISSIONS = {
@@ -83,12 +85,13 @@ ROLE_PERMISSIONS = {
         'staff_attendance.export', 'staff_attendance.view_notes', 'staff_attendance.configure_special_day',
         'students.lifecycle_manage', 'students.withdraw', 'students.graduate', 'students.reinstate',
         'students.transfer', 'students.audit_view', 'students.reports_view',
-        'grades.configure', 'grades.override',
+        'grades.configure', 'grades.override', 'grades.view',
     ],
     RoleCode.TEACHER: [
         'view_dashboard', 'view_academics', 'view_assigned_classes', 'grade_students', 'view_student_profiles',
         'staff.view_own', 'timetable.view_own',
         'attendance.take', 'attendance.correct', 'attendance.view_notes', 'attendance.view_section',
+        'grades.enter', 'grades.view',
     ],
     RoleCode.ACCOUNTANT: [
         'view_dashboard', 'view_academics', 'manage_fees', 'view_financial_reports', 'issue_receipts'
@@ -98,6 +101,7 @@ ROLE_PERMISSIONS = {
         'view_promotion_history', 'attendance.view_all', 'attendance.view_section',
         'students.lifecycle_manage', 'students.withdraw', 'students.graduate', 'students.reinstate',
         'students.transfer', 'students.audit_view', 'students.reports_view',
+        'grades.view',
     ],
     RoleCode.PARENT: [
         'view_dashboard', 'view_child_records', 'view_child_attendance', 'pay_fees'

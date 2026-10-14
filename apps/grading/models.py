@@ -299,6 +299,14 @@ class ScoreSheet(BaseModel):
                 condition=models.Q(status__in=[SheetStatus.DRAFT, SheetStatus.SUBMITTED, SheetStatus.LOCKED]),
                 name='scoresheet_status_valid'
             ),
+            models.CheckConstraint(
+                condition=(
+                    (~models.Q(status=SheetStatus.DRAFT) | models.Q(locked_at__isnull=True, locked_by__isnull=True)) &
+                    (~models.Q(status=SheetStatus.SUBMITTED) | models.Q(submitted_at__isnull=False, submitted_by__isnull=False, locked_at__isnull=True)) &
+                    (~models.Q(status=SheetStatus.LOCKED) | models.Q(submitted_at__isnull=False, locked_at__isnull=False))
+                ),
+                name='scoresheet_status_stamps_valid'
+            ),
         ]
 
     def __str__(self):
@@ -370,7 +378,7 @@ class StudentScore(BaseModel):
                 name='studentscore_raw_score_non_negative'
             ),
             models.CheckConstraint(
-                condition=~models.Q(status=ScoreStatus.EXCUSED) | ~models.Q(reason=''),
+                condition=~models.Q(status=ScoreStatus.EXCUSED) | models.Q(reason__regex=r'\S'),
                 name='studentscore_excused_requires_reason'
             ),
         ]

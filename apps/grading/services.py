@@ -368,7 +368,7 @@ def save_assessment_items(structure: AssessmentStructure, subject, items: list[d
                 raise ValidationError(f"Duplicate item name '{name}' under the same component.")
             names_per_comp[comp_id].add(name)
 
-        existing_items = list(AssessmentItem.objects.filter(
+        existing_items = list(AssessmentItem.objects.select_for_update().filter(
             component__structure=structure,
             subject=subject
         ))

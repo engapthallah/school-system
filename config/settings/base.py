@@ -180,3 +180,7 @@ LOGOUT_REDIRECT_URL = 'accounts:login'
 REDIS_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = REDIS_URL
+
+# Grading Configuration (Stage 9 Step 4)
+GRADING_CORRECTION_WINDOW_DAYS = config('GRADING_CORRECTION_WINDOW_DAYS', default=3, cast=int)
+GRADING_OVERRIDE_SESSION_MINUTES = config('GRADING_OVERRIDE_SESSION_MINUTES', default=60, cast=int)

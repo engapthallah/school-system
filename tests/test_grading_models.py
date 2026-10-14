@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 from django.db import connection, transaction, IntegrityError, DatabaseError
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from apps.academics.models import AcademicYear, Term, GradeLevel, Section, Shift, Subject
 from apps.students.models import Student
@@ -466,6 +467,58 @@ def test_scoresheet_constraints(grading_base_data):
                 status='UNKNOWN_STATUS'
             )
 
+    # 4. Status stamps constraint: DRAFT with locked_at fails
+    sub3 = Subject.objects.create(name='Subject Three', code='SUB-3')
+    with pytest.raises(IntegrityError, match='scoresheet_status_stamps_valid'):
+        with transaction.atomic():
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=sub3,
+                status=SheetStatus.DRAFT,
+                locked_at=timezone.now()
+            )
+
+    # 5. Status stamps constraint: SUBMITTED without submitted_at fails
+    sub4 = Subject.objects.create(name='Subject Four', code='SUB-4')
+    with pytest.raises(IntegrityError, match='scoresheet_status_stamps_valid'):
+        with transaction.atomic():
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=sub4,
+                status=SheetStatus.SUBMITTED,
+                submitted_at=None,
+                submitted_by=data['user']
+            )
+
+    # 6. Status stamps constraint: SUBMITTED with locked_at fails
+    sub5 = Subject.objects.create(name='Subject Five', code='SUB-5')
+    with pytest.raises(IntegrityError, match='scoresheet_status_stamps_valid'):
+        with transaction.atomic():
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=sub5,
+                status=SheetStatus.SUBMITTED,
+                submitted_at=timezone.now(),
+                submitted_by=data['user'],
+                locked_at=timezone.now()
+            )
+
+    # 7. Status stamps constraint: LOCKED without locked_at fails
+    sub6 = Subject.objects.create(name='Subject Six', code='SUB-6')
+    with pytest.raises(IntegrityError, match='scoresheet_status_stamps_valid'):
+        with transaction.atomic():
+            ScoreSheet.objects.create(
+                section=data['section'],
+                term=data['term'],
+                subject=sub6,
+                status=SheetStatus.LOCKED,
+                submitted_at=timezone.now(),
+                locked_at=None
+            )
+
 
 # ==============================================================================
 # 5. STUDENT SCORE CONSTRAINTS TESTS
@@ -553,6 +606,18 @@ def test_student_score_excused_requires_reason(grading_base_data, assessment_ite
                 status=ScoreStatus.EXCUSED,
                 raw_score=None,
                 reason=''
+            )
+
+    # EXCUSED with whitespace-only reason must fail
+    with pytest.raises(IntegrityError, match='studentscore_excused_requires_reason'):
+        with transaction.atomic():
+            StudentScore.objects.create(
+                student=student,
+                assessment_item=item,
+                entered_in_section=sec,
+                status=ScoreStatus.EXCUSED,
+                raw_score=None,
+                reason='   '
             )
 
     # EXCUSED with valid reason succeeds
