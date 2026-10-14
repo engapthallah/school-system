@@ -165,6 +165,39 @@ def begin_override_session(sheet, actor, reason):
     return str(event.id)
 
 
+def validate_override_session(override_session_id, actor, sheet):
+    """
+    Validates an override session ID:
+    - Event must exist and have event_type 'grades.override_session_started'
+    - Actor must match the session creator
+    - Object must match the given score sheet
+    - Age must not exceed GRADING_OVERRIDE_SESSION_MINUTES (default 60 minutes)
+    """
+    from apps.core.models import AuditEvent
+
+    if not override_session_id:
+        raise ValidationError("An override session is required.")
+
+    session_event = AuditEvent.objects.filter(
+        id=override_session_id,
+        event_type='grades.override_session_started'
+    ).first()
+
+    if not session_event:
+        raise ValidationError("Invalid override session ID.")
+    if session_event.actor_id != actor.id:
+        raise ValidationError("Override session does not belong to this user.")
+    if session_event.object_id != str(sheet.id):
+        raise ValidationError("Override session does not belong to this score sheet.")
+
+    max_minutes = getattr(settings, 'GRADING_OVERRIDE_SESSION_MINUTES', 60)
+    expiry_time = session_event.timestamp + datetime.timedelta(minutes=max_minutes)
+    if timezone.now() > expiry_time:
+        raise ValidationError("Override session has expired.")
+
+    return session_event
+
+
 def save_score_cell(section, subject, term, student, item, status, raw_score, reason, actor, override_session_id=None):
     """
     Saves a score cell for a student on an assessment item.
@@ -338,23 +371,7 @@ def save_score_cell(section, subject, term, student, item, status, raw_score, re
                     raise PermissionDenied("Correction window has expired. An override session is required to edit scores.")
                 raise PermissionDenied("An override session is required to enter or modify scores for this sheet.")
 
-            session_event = AuditEvent.objects.filter(
-                id=override_session_id,
-                event_type='grades.override_session_started'
-            ).first()
-
-            if not session_event:
-                raise ValidationError("Invalid override session ID.")
-            if session_event.actor_id != actor.id:
-                raise ValidationError("Override session does not belong to this user.")
-            if session_event.object_id != str(sheet.id):
-                raise ValidationError("Override session does not belong to this score sheet.")
-
-            max_minutes = getattr(settings, 'GRADING_OVERRIDE_SESSION_MINUTES', 60)
-            expiry_time = session_event.timestamp + datetime.timedelta(minutes=max_minutes)
-            if timezone.now() > expiry_time:
-                raise ValidationError("Override session has expired.")
-
+            session_event = validate_override_session(override_session_id, actor, sheet)
             is_override = True
             metadata = session_event.metadata if isinstance(session_event.metadata, dict) else {}
             session_reason = metadata.get('reason', '')
